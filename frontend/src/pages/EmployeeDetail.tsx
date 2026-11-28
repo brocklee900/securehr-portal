@@ -3,7 +3,7 @@ import { useParams } from "react-router-dom";
 import { api, EmployeeRow, Salary, Title } from "../api";
 import { canSeeSalary, Role } from "../auth";
 import SalaryChange from "./SalaryChange";
-import { Card, Listy, Space } from "antd";
+import { Alert, Card, Listy, Result, Space, Spin } from "antd";
 
 const CURRENT = "9999-01-01";
 
@@ -20,6 +20,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
   const [titles, setTitles] = useState<Title[]>([]);
   const [salaries, setSalaries] = useState<Salary[] | null>(null);
   const [salaryMsg, setSalaryMsg] = useState("");
+  const [notFound, setNotFound] = useState(false);
 
   const loadSalaries = useCallback(() => {
     if (!canSeeSalary(role)) return;
@@ -28,7 +29,8 @@ export default function EmployeeDetail({ role }: { role: Role }) {
   }, [id, role]);
 
   useEffect(() => {
-    api.employee(id).then(setEmp).catch(() => setEmp(null));
+    setNotFound(false);
+    api.employee(id).then(setEmp).catch(() => { setEmp(null); setNotFound(true); });
     api.titles(id).then(setTitles).catch(() => setTitles([]));
     loadSalaries();
   }, [id, loadSalaries]);
@@ -43,7 +45,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
 
   const salariesItems = salaries?.map((item, k)=> {return {
     id: k,
-    content: `${item?.salary?.toLocaleString()} : ${item?.from_date} →  ${item?.to_date === CURRENT ? "present" : item?.to_date} ${historyLabel(item, todayIso)}`
+    content: `$${item?.salary?.toLocaleString()}: ${item?.from_date} →  ${item?.to_date === CURRENT ? "present" : item?.to_date} ${historyLabel(item, todayIso)}`
   }});
 
   const titleItems = titles?.map((item, i) => {
@@ -53,7 +55,8 @@ export default function EmployeeDetail({ role }: { role: Role }) {
     }
   });
 
-  if (!emp) return <p>Loading…</p>;
+  if (notFound) return <Result status="404" title="Employee not found" subTitle={`There is no employee #${id}.`} />;
+  if (!emp) return <Spin description="Loading…" style={{ display: "block", marginTop: 48 }} />;
   return (
     <section>
        <Space orientation="vertical" size="medium" style={{ display: 'flex' }}>
@@ -77,7 +80,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
         <>
           {/* <h3>Salary history</h3> */}
           {/* <Divider titlePlacement="start" dashed>Salary history</Divider> */}
-          {salaryMsg && <p>{salaryMsg}</p>}
+          {salaryMsg && <Alert type="info" showIcon title={salaryMsg} />}
           {/* <ul>{salaries?.map((s, i) => (vs
             <li key={i}>${s.salary.toLocaleString()}: {s.from_date} → {s.to_date === CURRENT ? "present" : s.to_date}{historyLabel(s, todayIso)}</li>
           ))}</ul> */}

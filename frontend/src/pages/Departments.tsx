@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, Department } from "../api";
-import { Table, TableProps } from "antd";
+import { Alert, Table, TableProps } from "antd";
 
 export default function Departments() {
   const [depts, setDepts] = useState<Department[]>([]);
-  useEffect(() => { api.departments().then(setDepts).catch(() => setDepts([])); }, []);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.departments().then(setDepts)
+      .catch((e) => { setDepts([]); setError(`Could not load departments: ${String(e)}`); })
+      .finally(() => setLoading(false));
+  }, []);
   
   interface DataType {
     key: string;
@@ -27,7 +33,9 @@ export default function Departments() {
     {
       title: "Headcount",
       dataIndex: "headcount",
-      key: "headcount"
+      key: "headcount",
+      align: "right",
+      render: (n: number) => n.toLocaleString(),
     }
   ];
 
@@ -41,7 +49,9 @@ export default function Departments() {
         ))}</tbody>
       </table> */}
 
-      <Table<DataType> columns={columns} dataSource={depts.map((d) => ({ ...d, key: d.dept_no }))} />
+      {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
+      <Table<DataType> columns={columns} loading={loading} pagination={false}
+        dataSource={depts.map((d) => ({ ...d, key: d.dept_no }))} />
 
     </section>
   );

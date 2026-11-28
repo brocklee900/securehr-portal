@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Table } from "antd";
+import { Alert, Flex, Input, Select, Table } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { api, AuditRow } from "../api";
 
-const ACTIONS = ["", "search", "read", "list", "create", "denied"];
+const ACTIONS = ["", "search", "read", "list", "create", "update", "denied"];   // update = salary changes
 const PAGE_SIZE = 50;
 
 const columns: ColumnsType<AuditRow> = [
@@ -63,12 +63,14 @@ export default function Audit() {
   return (
     <section>
       <h2>Audit log</h2>
-      <input placeholder="Filter by username…" value={username}
-        onChange={(e) => { setUsername(e.target.value); setPage(1); }} />{" "}
-      <select value={action} onChange={(e) => { setAction(e.target.value); setPage(1); }}>
-        {ACTIONS.map((a) => <option key={a} value={a}>{a || "All actions"}</option>)}
-      </select>
-      {error && <p role="alert" style={{ color: "crimson" }}>{error}</p>}
+      <Flex wrap gap={12}>
+        <Input aria-label="Filter by username" placeholder="Filter by username…" allowClear value={username}
+          style={{ width: 220 }} onChange={(e) => { setUsername(e.target.value); setPage(1); }} />
+        <Select aria-label="Filter by action" value={action} style={{ width: 160 }}
+          onChange={(value) => { setAction(value); setPage(1); }}
+          options={ACTIONS.map((a) => ({ value: a, label: a || "All actions" }))} />
+      </Flex>
+      {error && <Alert type="error" showIcon title={error} style={{ marginTop: 12 }} />}
       <Table<AuditRow>
         style={{ marginTop: 12 }}
         size="small"
@@ -82,7 +84,7 @@ export default function Audit() {
           pageSize: PAGE_SIZE,
           total,
           showSizeChanger: false,
-          showTotal: (t) => `${t.toLocaleString()} entries`,
+          showTotal: (t) => `${t.toLocaleString()} ${t === 1 ? "entry" : "entries"}`,
           onChange: (p) => setPage(p),
         }}
       />

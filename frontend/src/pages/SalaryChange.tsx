@@ -1,16 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Alert, Button, Card, DatePicker, Form, InputNumber, Space, Spin, Typography } from "antd";
 import { api, ApiError, SalaryChangeStatus } from "../api";
+import { fromDay, localIsoDate, toDay } from "../dates";
 
 // Same limit as the API (backend/app/routers/hr_admin.py), repeated only for instant feedback; the API decides.
 const MAX_SALARY = 1_000_000;
 
 const money = (n: number) => `$${n.toLocaleString()}`;
-
-/** YYYY-MM-DD in the browser's local time (toISOString would use UTC and can be a day off). */
-function localToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 interface Errors { salary?: string; effective_date?: string }
 
@@ -36,8 +32,8 @@ export default function SalaryChange({ empNo, onChanged }: { empNo: string; onCh
 
   useEffect(load, [load]);
 
-  if (loadError) return <p role="alert" style={{ color: "crimson" }}>Salary changes unavailable: {loadError}</p>;
-  if (!status) return <p>Loading salary change options…</p>;
+  if (loadError) return <Alert type="error" showIcon title={`Salary changes unavailable: ${loadError}`} />;
+  if (!status) return <Spin description="Loading salary change options…" />;
 
   const current = status.current?.salary;
 
@@ -68,7 +64,7 @@ export default function SalaryChange({ empNo, onChanged }: { empNo: string; onCh
     setBanner("");
     try {
       const result = await api.changeSalary(empNo, Number(salary), effective);
-      const when = result.from_date === localToday() ? "effective today" : `taking effect ${result.from_date} (pending)`;
+      const when = result.from_date === localIsoDate() ? "effective today" : `taking effect ${result.from_date} (pending)`;
       setDone(`Salary changed from ${money(result.previous.salary)} to ${money(result.salary)}, ${when}.`);
       setSalary(""); setConfirming(false); setErrors({});
       onChanged();
@@ -88,58 +84,63 @@ export default function SalaryChange({ empNo, onChanged }: { empNo: string; onCh
     }
   }
 
-  const box = { border: "1px solid #ccc", borderRadius: 6, padding: 12, marginTop: 12, maxWidth: 520 } as const;
-  const input = { padding: 6, font: "inherit", width: "100%", boxSizing: "border-box" } as const;
+  const change = current ? ((Number(salary) - current) / current) * 100 : null;
 
   return (
-    <div style={box}>
-      <h4 style={{ marginTop: 0 }}>Change salary</h4>
-      {done && <p role="status" style={{ color: "green" }}>{done}</p>}
-      {status.pending && (
-        <p>Pending: <strong>{money(status.pending.salary)}</strong> from {status.pending.from_date}.</p>
-      )}
-      {!status.can_change ? (
-        <p role="note" style={{ color: "#555" }}>{status.reason}</p>
-      ) : (
-        <form onSubmit={review} noValidate>
-          {banner && <p role="alert" style={{ color: "crimson" }}>{banner}</p>}
-          <p>Current salary: <strong>{current !== undefined ? money(current) : "none"}</strong>
-            {status.current && <> (since {status.current.from_date})</>}</p>
-          <div style={{ marginBottom: 12 }}>
-            <label htmlFor="new_salary" style={{ display: "block", fontWeight: 600, marginBottom: 4 }}>New salary (USD per year)</label>
-            <input id="new_salary" type="number" inputMode="numeric" min={1} max={MAX_SALARY} step={1} style={input}
-              value={salary} disabled={submitting || confirming}
-              aria-invalid={errors.salary ? true : undefined} aria-describedby={errors.salary ? "new_salary-error" : undefined}
-              onChange={(e) => { setSalary(e.target.value); setErrors((p) => ({ ...p, salary: undefined })); setDone(""); }} />
-            {errors.salary && <small id="new_salary-error" role="alert" style={{ color: "crimson" }}>{errors.salary}</small>}
-          </div>
-          <div style={{ marginBottom: 12 }}>
-            <label htmlFor="effective_date" style={{ display: "block", fontWeight: 600, marginBottom: 4 }}>Takes effect on</label>
-            <input id="effective_date" type="date" min={status.earliest_date} max={status.latest_date} style={input}
-              value={effective} disabled={submitting || confirming}
-              aria-invalid={errors.effective_date ? true : undefined}
-              aria-describedby={errors.effective_date ? "effective_date-error" : "effective_date-hint"}
-              onChange={(e) => { setEffective(e.target.value); setErrors((p) => ({ ...p, effective_date: undefined })); setDone(""); }} />
-            {errors.effective_date
-              ? <small id="effective_date-error" role="alert" style={{ color: "crimson" }}>{errors.effective_date}</small>
-              : <small id="effective_date-hint" style={{ color: "#555" }}>Today or later, up to a year ahead. A later date is a pending change; only one can be pending.</small>}
-          </div>
-          {!confirming ? (
-            <button type="submit">Review change</button>
-          ) : (
-            <div role="group" aria-label="Confirm salary change">
-              <p>
-                Change salary from <strong>{current !== undefined ? money(current) : "none"}</strong> to{" "}
-                <strong>{money(Number(salary))}</strong>
-                {current ? <> ({Number(salary) >= current ? "+" : ""}{(((Number(salary) - current) / current) * 100).toFixed(1)}%)</> : null},
-                taking effect {effective}?
-              </p>
-              <button type="button" onClick={confirm} disabled={submitting}>{submitting ? "Saving…" : "Confirm change"}</button>{" "}
-              <button type="button" onClick={() => setConfirming(false)} disabled={submitting}>Back</button>
-            </div>
-          )}
-        </form>
-      )}
-    </div>
+    <Card title="Change salary" size="small" style={{ maxWidth: 560 }}>
+      <Space orientation="vertical" size="middle" style={{ display: "flex" }}>
+        {done && <Alert type="success" showIcon title={<span role="status">{done}</span>} />}
+        {status.pending && (
+          <Alert type="info" showIcon
+            title={<>Pending: <strong>{money(status.pending.salary)}</strong> from {status.pending.from_date}.</>} />
+        )}
+        {!status.can_change ? (
+          <Alert type="warning" showIcon title={<span role="note">{status.reason}</span>} />
+        ) : (
+          <Form layout="vertical" component="form" onSubmitCapture={review} noValidate>
+            {banner && <Alert type="error" showIcon title={banner} style={{ marginBottom: 12 }} />}
+            <Typography.Paragraph>
+              Current salary: <strong>{current !== undefined ? money(current) : "none"}</strong>
+              {status.current && <> (since {status.current.from_date})</>}
+            </Typography.Paragraph>
+            <Form.Item label="New salary (USD per year)" htmlFor="new_salary" required
+              validateStatus={errors.salary ? "error" : undefined}
+              help={errors.salary ? <span id="new_salary-error" role="alert">{errors.salary}</span> : undefined}>
+              <InputNumber id="new_salary" prefix="$" min={1} max={MAX_SALARY} step={1000} style={{ width: "100%" }}
+                value={salary === "" ? null : Number(salary)} disabled={submitting || confirming}
+                status={errors.salary ? "error" : undefined}
+                aria-invalid={errors.salary ? true : undefined} aria-describedby={errors.salary ? "new_salary-error" : undefined}
+                onChange={(value) => { setSalary(value == null ? "" : String(value)); setErrors((p) => ({ ...p, salary: undefined })); setDone(""); }} />
+            </Form.Item>
+            <Form.Item label="Takes effect on" htmlFor="effective_date" required
+              validateStatus={errors.effective_date ? "error" : undefined}
+              help={errors.effective_date ? <span id="effective_date-error" role="alert">{errors.effective_date}</span> : undefined}
+              extra={errors.effective_date ? undefined : <span id="effective_date-hint">Today or later, up to a year ahead. A later date is a pending change; only one can be pending.</span>}>
+              <DatePicker id="effective_date" style={{ width: "100%" }} value={toDay(effective)} allowClear={false}
+                disabled={submitting || confirming} status={errors.effective_date ? "error" : undefined}
+                disabledDate={(d) => { const v = d.format("YYYY-MM-DD"); return v < status.earliest_date || v > status.latest_date; }}
+                aria-invalid={errors.effective_date ? true : undefined}
+                aria-describedby={errors.effective_date ? "effective_date-error" : "effective_date-hint"}
+                onChange={(d) => { setEffective(fromDay(d)); setErrors((p) => ({ ...p, effective_date: undefined })); setDone(""); }} />
+            </Form.Item>
+            {!confirming ? (
+              <Button type="primary" htmlType="submit">Review change</Button>
+            ) : (
+              <div role="group" aria-label="Confirm salary change">
+                <Alert type="warning" showIcon style={{ marginBottom: 12 }} title={<>
+                  Change salary from <strong>{current !== undefined ? money(current) : "none"}</strong> to{" "}
+                  <strong>{money(Number(salary))}</strong>
+                  {change !== null && <> ({change >= 0 ? "+" : ""}{change.toFixed(1)}%)</>}, taking effect {effective}?
+                </>} />
+                <Space>
+                  <Button type="primary" onClick={confirm} loading={submitting}>{submitting ? "Saving…" : "Confirm change"}</Button>
+                  <Button onClick={() => setConfirming(false)} disabled={submitting}>Back</Button>
+                </Space>
+              </div>
+            )}
+          </Form>
+        )}
+      </Space>
+    </Card>
   );
 }

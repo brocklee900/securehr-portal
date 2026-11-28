@@ -1,21 +1,24 @@
-import { Route, Routes } from "react-router-dom";
+import { Link, Route, Routes } from "react-router-dom";
 import { currentRole, keycloak } from "./auth";
 import Audit from "./pages/Audit";
 import Departments from "./pages/Departments";
 import EmployeeDetail from "./pages/EmployeeDetail";
 import EmployeeSearch from "./pages/EmployeeSearch";
 import NewEmployee from "./pages/NewEmployee";
-import { Breadcrumb } from 'antd';
+import { Breadcrumb, Button, Result } from 'antd';
+
+const notAuthorized = <Result status="403" title="Not authorized" subTitle="Your role does not have access to this page." />;
 
 export default function App() {
   const role = currentRole();
   
+  // Router links (not href) so moving between pages does not reload the app and re-run the login.
+  // HR-only pages are listed for HR admins only, as before the UI update.
   const breadItems = [
-    {title: "Employees", href:"/"},
-    {title: "Departments", href: "/departments"},
-    {title: "New employee", href:"/employees/new"},
-    {title: "Audit log", href:"/audit"},
-  ];
+    { to: "/", label: "Employees" },
+    { to: "/departments", label: "Departments" },
+    ...(role === "hr_admin" ? [{ to: "/employees/new", label: "New employee" }, { to: "/audit", label: "Audit log" }] : []),
+  ].map(({ to, label }) => ({ title: <Link to={to}>{label}</Link> }));
 
   return (
     <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 960, margin: "0 auto", padding: 16 }}>
@@ -27,17 +30,16 @@ export default function App() {
           />
           <span style={{ marginLeft: "auto", width: 'auto' }}>
             {keycloak.tokenParsed?.preferred_username} ({role}){" "}
-            <button onClick={() => keycloak.logout({ redirectUri: window.location.origin })}>Sign out</button>
+            <Button size="small" onClick={() => keycloak.logout({ redirectUri: window.location.origin })}>Sign out</Button>
           </span>
-        <hr />   
         
       </header>
       <Routes>
         <Route path="/" element={<EmployeeSearch />} />
-        <Route path="/employees/new" element={role === "hr_admin" ? <NewEmployee /> : <p>Not authorized.</p>} />
+        <Route path="/employees/new" element={role === "hr_admin" ? <NewEmployee /> : notAuthorized} />
         <Route path="/employees/:id" element={<EmployeeDetail role={role} />} />
         <Route path="/departments" element={<Departments />} />
-        <Route path="/audit" element={role === "hr_admin" ? <Audit /> : <p>Not authorized.</p>} />
+        <Route path="/audit" element={role === "hr_admin" ? <Audit /> : notAuthorized} />
       </Routes>
     </div>
   );

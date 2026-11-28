@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, Department, EmployeeRow, EmployeeSortColumn, SortDirection } from "../api";
-import { Table, TableProps } from "antd";
+import { Alert, DatePicker, Flex, Form, Input, Select, Table, TableProps, Typography } from "antd";
+import { fromDay, toDay } from "../dates";
 
 
 const PAGE_SIZE = 25;
@@ -113,42 +114,42 @@ export default function EmployeeSearch() {
     <section>
     
       <h2>Employee directory</h2>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "end" }}>
-        <label style={{ display: "grid", gap: 4 }}>
-          Name
-          <input placeholder="Search by name…" value={q} onChange={(e) => setQ(e.target.value)} />
-        </label>
-        <label style={{ display: "grid", gap: 4 }}>
-          Department
-          <select value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }}>
-            <option value="">All departments</option>
-            {depts.map((d) => <option key={d.dept_no} value={d.dept_no}>{d.dept_name}</option>)}
-          </select>
-        </label>
-        <label style={{ display: "grid", gap: 4 }}>
-          Title
-          <input placeholder="Search by title…" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label style={{ display: "grid", gap: 4 }}>
-          Hired from
-          <input type="date" value={hiredFrom} max={hiredTo || undefined}
-            aria-invalid={invalidDateRange} aria-describedby="hire-date-help"
-            onChange={(e) => { setHiredFrom(e.target.value); setPage(1); }} />
-        </label>
-        <label style={{ display: "grid", gap: 4 }}>
-          Hired to
-          <input type="date" value={hiredTo} min={hiredFrom || undefined}
-            aria-invalid={invalidDateRange} aria-describedby="hire-date-help"
-            onChange={(e) => { setHiredTo(e.target.value); setPage(1); }} />
-        </label>
+      <Form layout="vertical" component="div">
+        <Flex wrap gap={12} align="end">
+          <Form.Item label="Name" htmlFor="search-name" style={{ marginBottom: 0 }}>
+            <Input id="search-name" placeholder="Search by name…" allowClear value={q}
+              onChange={(e) => setQ(e.target.value)} style={{ width: 160 }} />
+          </Form.Item>
+          <Form.Item label="Department" htmlFor="search-dept" style={{ marginBottom: 0 }}>
+            <Select id="search-dept" value={dept} style={{ width: 160 }}
+              onChange={(value) => { setDept(value); setPage(1); }}
+              options={[{ value: "", label: "All departments" },
+                ...depts.map((d) => ({ value: d.dept_no, label: d.dept_name }))]} />
+          </Form.Item>
+          <Form.Item label="Title" htmlFor="search-title" style={{ marginBottom: 0 }}>
+            <Input id="search-title" placeholder="Search by title…" allowClear value={title}
+              onChange={(e) => setTitle(e.target.value)} style={{ width: 160 }} />
+          </Form.Item>
+          <Form.Item label="Hired from" htmlFor="hired-from" style={{ marginBottom: 0 }}>
+            <DatePicker id="hired-from" value={toDay(hiredFrom)} status={invalidDateRange ? "error" : undefined}
+              disabledDate={(d) => Boolean(hiredTo) && d.format("YYYY-MM-DD") > hiredTo}
+              aria-invalid={invalidDateRange} aria-describedby="hire-date-help"
+              onChange={(d) => { setHiredFrom(fromDay(d)); setPage(1); }} />
+          </Form.Item>
+          <Form.Item label="Hired to" htmlFor="hired-to" style={{ marginBottom: 0 }}>
+            <DatePicker id="hired-to" value={toDay(hiredTo)} status={invalidDateRange ? "error" : undefined}
+              disabledDate={(d) => Boolean(hiredFrom) && d.format("YYYY-MM-DD") < hiredFrom}
+              aria-invalid={invalidDateRange} aria-describedby="hire-date-help"
+              onChange={(d) => { setHiredTo(fromDay(d)); setPage(1); }} />
+          </Form.Item>
+        </Flex>
+      </Form>
 
-      </div>
-      
-      <p id="hire-date-help" role={invalidDateRange ? "alert" : undefined}
-        style={{ color: invalidDateRange ? "crimson" : undefined }}>
+      <Typography.Paragraph id="hire-date-help" role={invalidDateRange ? "alert" : undefined}
+        type={invalidDateRange ? "danger" : "secondary"} style={{ marginTop: 8 }}>
         {invalidDateRange ? "Hired from must be on or before Hired to." : "Hire dates include both endpoints. Leave either date blank for no limit."}
-      </p>
-      {error && <p role="alert" style={{ color: "crimson" }}>{error}</p>}
+      </Typography.Paragraph>
+      {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
       
       
       <Table<EmployeeRow>
