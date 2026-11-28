@@ -22,7 +22,7 @@ pipeline {
       steps { sh 'python3 scripts/test_monitoring.py' }
     }
     stage('Build images') {
-      steps { sh 'docker build -t securehr/backend:${GIT_COMMIT} backend && docker build -t securehr/frontend:${GIT_COMMIT} frontend' }
+      steps { sh 'docker build --pull --no-cache -t securehr/backend:${GIT_COMMIT} backend && docker build --pull -t securehr/frontend:${GIT_COMMIT} frontend' }   // --pull: newest base image; --no-cache: re-apply OS security updates every build
     }
     stage('Security scans') {   // Milestone 7
       parallel {
