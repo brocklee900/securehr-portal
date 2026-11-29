@@ -31,6 +31,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 | 17 | New write path: HR admins can change salaries (the first UPDATE the app can make) | Medium | **Mitigated and tested**, see below |
 | 18 | HR dashboard aggregates every salary in one response | Low | **Mitigated and tested**, see below |
 | 19 | Manager team dashboard | Low | **Mitigated and tested**, see below |
+| 20 | Employees can read their own salary (My profile) | Low | **Mitigated and tested**, see below |
 
 ## Details
 
@@ -73,6 +74,8 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 **18. HR dashboard.** The dashboard exposes salary aggregates (medians, quartiles, gender comparisons), never individual salaries. It is HR-only in the API, and its query runs as the caller, so salary row-level security still applies: tested directly in Postgres, a manager would only aggregate their own department and an employee nothing. Every view is audited, including cached ones. Small groups are a residual risk: a department or title with one person shows that person's salary as the median. HR can see every salary anyway, so this is acceptable while the dashboard stays HR-only; it should suppress groups under a minimum size before being shown to any other role.
 
 **19. Manager team dashboard.** Shows a manager only what they could already read one employee at a time: the salaries of current staff in departments they currently manage, here summarised, plus the salary changes HR has scheduled for those people. The API checks the department is one they manage today and audits refusals; row-level security independently limits the salaries the query can read (tested directly in Postgres). Every view is audited, including cached ones. Upcoming changes show the new amount before it takes effect, which is a deliberate choice so managers are not surprised; remove `pending_changes` from `TEAM_SQL` if your policy is that managers learn of raises only once they apply.
+
+**20. Own salary for everyone.** Until this change employees could read no salary rows at all. `07_self_service.sql` adds one read-only row-level security policy: a request with a known role (employee, manager, hr_admin) may read salary rows whose employee number is its own `app.emp_no`. Unknown or empty roles and tokens without an employee number still read nothing; nobody gains any write right (and 05 already refuses changes to one's own salary). The employee number comes from the signed token, so the risk is the same as finding 5: a compromised API could claim any number. Side effect, intended and tested: managers, including former managers, can read their own salary through the salary history endpoint too. Removing the policy or its role check makes the tests fail (mutation-checked).
 
 ### Accepted risks and limitations
 

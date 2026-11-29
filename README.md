@@ -16,9 +16,11 @@ Browser ──TLS──> Nginx ─┬─ portal.localhost  → React (Vite) ─�
 
 | Role | Directory | Department data | Salaries | Audit log |
 |---|---|---|---|---|
-| `employee` | name, title, department | read | none (API 403, database returns 0 rows) | no |
-| `manager` | + demographics | read | own department's **current** staff only; the **My team** dashboard | no |
+| `employee` | name, title, department | read | **their own** only, on **My profile** (the staff salary endpoint stays 403; the database returns only their own rows) | no |
+| `manager` | + demographics | read | own department's **current** staff, plus their own; the **My team** dashboard | no |
 | `hr_admin` | everything | everything | everyone, and can **change** salaries; the **HR dashboard** | read (append-only for everyone) |
+
+Everyone gets a **My profile** page: their own record, current salary (and any change HR has scheduled), salary history with each change, and title and department history. It only ever shows the signed-in person: the employee number comes from the sign-in, never from the request. Sign-ins with no linked employee record (like the demo `alice.hr`) see a short explanation instead.
 
 Managers get a **My team** page for the department they currently manage (a picker appears if they manage more than one): team size, median salary and middle-50% range, a salary distribution in $10K bands, median salary by job title, the current team by year hired, salary changes HR has scheduled that have not started yet, and the newest team members. A manager with no current department (or no employee number) sees an empty page.
 
@@ -76,6 +78,13 @@ docker compose up -d --build backend
 3. The read-only account is only created when LDAP's volumes are first initialised. LDAP holds only the demo users from `ldap/bootstrap.ldif`, so recreate it: `docker compose rm -sf ldap`, then `docker volume rm securehr_ldapdata securehr_ldapconf`, then `docker compose up -d ldap`.
 4. In Keycloak (securehr realm) → User federation → `ldap` → Action → **Remove imported users**, then **Sync all users** (the recreated entries have new IDs).
 5. `docker compose up -d --build backend frontend`
+
+**Already set up before My profile existed?** Apply the one new rule (safe to repeat), then rebuild:
+```bash
+docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/07_self_service.sql
+docker compose up -d --build backend frontend && docker compose restart nginx
+```
+Without it, My profile loads but shows no salaries.
 
 ### 3. Start the stack
 ```bash
@@ -139,7 +148,7 @@ Use a private window per login. Demo password for all LDAP users: `Passw0rd!`
 |---|---|
 | `alice.hr` | Full directory, salaries for everyone, **New employee** and **Audit log** links in the top bar, a **Change salary** box on every employee page |
 | `bob.manager` | Salary history only for Marketing (`d001`) staff; "Salary data not available" elsewhere; no Audit log link |
-| `carol.employee` | No salary section at all |
+| `carol.employee` | No salary section on other people's pages; **My profile** shows her own record and salary history |
 | `admin.local` | Fallback HR admin that works without LDAP (set its password in Keycloak first) |
 
 To see the HR-admin rule, give an HR admin an employee number in LDAP (alice has none in the demo directory): add `employeeNumber: <n>` to her entry in `ldap/bootstrap.ldif` before LDAP is first initialised. Employee `<n>`'s page then says HR admins cannot change it, and alice cannot change her own salary.
@@ -252,12 +261,12 @@ See **[monitoring setup and incident runbook](docs/MONITORING.md)** for starting
 | Layer | Command | What it covers |
 |---|---|---|
 | Unit (104) | `cd backend && pytest -q` | Role logic, token claims, denial auditing, new-employee validation rules, salary-change rules, the LDAP lookup (against an in-memory directory), and the search-count and dashboard caches. No database needed; integration tests are skipped. |
-| Integration (319, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
+| Integration (330, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
 | Monitoring | `python scripts/test_monitoring.py` | SLO rule scenarios, real Nginx log collection and rotation, and Discord payloads sent to a local mock webhook. |
 
-The integration suite checks that: tokens with a wrong audience, wrong issuer, bad signature, `alg: none` or expired are rejected; every data endpoint needs a login; search, paging and department filters return exactly the expected people (including an employee who moved departments); employees never get salaries; managers see only their **current** department (former managers and missing employee numbers see nothing); the audit log is HR-only, append-only, records denied requests, and audits its own reads; and, directly in Postgres without the API, row-level security holds and the app's database user cannot update or delete HR data or bypass the rules. For creating employees it checks that all four tables are filled together or not at all, that only `hr_admin` can do it (API and database each, separately), that clients cannot choose the employee number, and that the audit entry holds no personal data. For salary changes it checks that the old salary is closed and the new one added together, that only `hr_admin` can do it (API and database separately), that own and other HR admins' salaries are refused (and refused if LDAP is down), that past dates, a second pending change, and editing amounts or start dates are refused in the database itself, and that the audit entry holds no amounts. The integration tests replace LDAP with a fake directory (employee 10004 plays an HR admin).
+The integration suite checks that: tokens with a wrong audience, wrong issuer, bad signature, `alg: none` or expired are rejected; every data endpoint needs a login; search, paging and department filters return exactly the expected people (including an employee who moved departments); employees only ever get their own salary, and only through My profile; managers see only their **current** department (former managers and missing employee numbers see nothing); the audit log is HR-only, append-only, records denied requests, and audits its own reads; and, directly in Postgres without the API, row-level security holds and the app's database user cannot update or delete HR data or bypass the rules. For creating employees it checks that all four tables are filled together or not at all, that only `hr_admin` can do it (API and database each, separately), that clients cannot choose the employee number, and that the audit entry holds no personal data. For salary changes it checks that the old salary is closed and the new one added together, that only `hr_admin` can do it (API and database separately), that own and other HR admins' salaries are refused (and refused if LDAP is down), that past dates, a second pending change, and editing amounts or start dates are refused in the database itself, and that the audit entry holds no amounts. The integration tests replace LDAP with a fake directory (employee 10004 plays an HR admin).
 
-The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 319 tests. The team dashboard tests check each manager sees only the department they currently manage (former managers and missing employee numbers see none), that asking for another department is refused and audited, and, directly in Postgres, that row-level security hides other departments' salaries even if that check were bypassed. The dashboard tests check every figure against values worked out by hand from the fixed dataset, that pending changes and future hires only count once they take effect, that the cache clears after a change, and, directly in Postgres, that row-level security still limits the figures if the HR-only check were bypassed.
+The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 330 tests. The My profile tests check people see exactly their own record and salary history (and a scheduled raise as pending), that there is no way to ask for someone else's, that unlinked sign-ins get a clear 404, and, directly in Postgres, that an employee can read only their own salary rows and unknown roles none. The team dashboard tests check each manager sees only the department they currently manage (former managers and missing employee numbers see none), that asking for another department is refused and audited, and, directly in Postgres, that row-level security hides other departments' salaries even if that check were bypassed. The dashboard tests check every figure against values worked out by hand from the fixed dataset, that pending changes and future hires only count once they take effect, that the cache clears after a change, and, directly in Postgres, that row-level security still limits the figures if the HR-only check were bypassed.
 
 ---
 

@@ -22,4 +22,5 @@ docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1
 docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/03_audit_access.sql
 docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/04_hr_write_access.sql
 docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/05_hr_salary_adjust.sql
+docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/07_self_service.sql
 bash scripts/validate_migration.sh

@@ -11,7 +11,11 @@ export const fmtMoney = (n: number) => `$${Math.round(n).toLocaleString()}`;
 /** Stat-tile money: compact from $10,000 ($58.3K, $1.2M). */
 export const fmtMoneyCompact = (n: number) =>
   n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `$${(n / 1e3).toFixed(1)}K` : fmtMoney(n);
-export const fmtPct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}%`;
+/** Signed percent to one decimal; a value that rounds to zero shows as 0.0% (never -0.0%). */
+export const fmtPct = (n: number) => {
+  const r = Math.round(n * 10) / 10;
+  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(1)}%`;
+};
 /** Axis ticks: in full under 10,000, compact from there (one style per axis). */
 const fmtTick = (n: number, max: number) => (n !== 0 && max >= 10_000 ? `${n / 1000}K` : n.toLocaleString());
 
@@ -53,7 +57,7 @@ export function ChartCard<T extends object>({ title, subtitle, columns, rows, ro
       {subtitle && <Typography.Paragraph type="secondary" style={{ marginTop: -4 }}>{subtitle}</Typography.Paragraph>}
       {view === "Chart"
         ? <div className="viz">{children}</div>
-        : <Table<T> size="small" columns={columns} dataSource={rows} rowKey={rowKey} pagination={false} />}
+        : <Table<T> size="small" columns={columns} dataSource={rows} rowKey={rowKey} pagination={false} scroll={{ x: "max-content" }} />}
     </Card>
   );
 }
@@ -134,8 +138,9 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] {
   return [ref, width];
 }
 
-export function LineChart({ points, ariaLabel, yLabel, describe }: {
+export function LineChart({ points, ariaLabel, yLabel, describe, format = fmtInt }: {
   points: { x: number; y: number }[]; ariaLabel: string; yLabel: string; describe: (p: { x: number; y: number }) => string;
+  format?: (n: number) => string;   // how values read in the tooltip and the peak label (axis ticks stay compact)
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
@@ -190,7 +195,7 @@ export function LineChart({ points, ariaLabel, yLabel, describe }: {
         <text className="viz-tick" x={sx(peak.x) + (sx(peak.x) < m.l + 40 ? 8 : sx(peak.x) > width - m.r - 40 ? -8 : 0)}
           y={sy(peak.y) - 10} style={{ fill: "var(--viz-text)" }}
           textAnchor={sx(peak.x) < m.l + 40 ? "start" : sx(peak.x) > width - m.r - 40 ? "end" : "middle"}>
-          {fmtInt(peak.y)}
+          {format(peak.y)}
         </text>
         {a && (
           <g>
@@ -201,7 +206,7 @@ export function LineChart({ points, ariaLabel, yLabel, describe }: {
       </svg>
       {a && (
         <div className="viz-tooltip" role="status" style={{ left: sx(a.x), top: Math.max(0, sy(a.y) - 12) }}>
-          <span className="key" /><strong>{fmtInt(a.y)}</strong> <span>{describe(a)}</span>
+          <span className="key" /><strong>{format(a.y)}</strong> <span>{describe(a)}</span>
         </div>
       )}
     </div>

@@ -37,10 +37,10 @@ def test_other_departments_manager_sees_only_their_own(client):
     assert salaries(client, finance_mgr, 10001).status_code == 404
 
 
-def test_former_manager_has_no_access(client):
+def test_former_manager_has_no_access_to_staff_only_to_their_own(client):
     ex_mgr = bearer(make_token("it.ex", ["manager"], emp_no=110022))
     assert salaries(client, ex_mgr, 10001).status_code == 404
-    assert salaries(client, ex_mgr, 110022).status_code == 404
+    assert salaries(client, ex_mgr, 110022).status_code == 200    # their own pay (07_self_service.sql)
 
 
 def test_manager_without_employee_number_fails_closed(client):

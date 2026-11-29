@@ -102,10 +102,10 @@ def test_every_view_is_audited_even_from_the_cache(client, hr):
         ("read", "hr/dashboard", False), ("read", "hr/dashboard", True)]
 
 
-@pytest.mark.parametrize("role,emp_no,salaries", [("manager", 110039, 4), ("employee", 10002, 0), ("", None, 0)])
+@pytest.mark.parametrize("role,emp_no,salaries", [("manager", 110039, 4), ("employee", 10002, 1), ("", None, 0)])
 def test_row_level_security_still_limits_the_figures_without_the_api(db_as, role, emp_no, salaries):
     """Run the dashboard query directly as the API's DB user: if the HR-only check were ever bypassed, a manager
-    would only aggregate their own department's salaries and everyone else none."""
+    would only aggregate their own department's salaries, an employee only their own, and unknown roles none."""
     with db_as(role, emp_no=emp_no) as cur:
         cur.execute(DASHBOARD_SQL)
         assert cur.fetchone()["data"]["salary"]["count"] == salaries

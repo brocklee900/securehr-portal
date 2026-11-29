@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import User, current_user
 from .config import settings
 from .db import pool
-from .routers import audit, departments, employees, hr_admin, manager
+from .routers import audit, departments, employees, hr_admin, manager, me
 
 
 @asynccontextmanager
@@ -25,6 +25,7 @@ app.include_router(departments.router)
 app.include_router(audit.router)
 app.include_router(hr_admin.router)
 app.include_router(manager.router)
+app.include_router(me.router)
 
 
 @app.get("/health", tags=["meta"])

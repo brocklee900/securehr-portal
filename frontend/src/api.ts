@@ -31,6 +31,15 @@ export interface SalaryChangeStatus {
   earliest_date: string; latest_date: string;
 }
 export interface SalaryChanged extends Salary { emp_no: number; previous: Salary }
+/** GET /me/profile: the signed-in person's own record (404 when the sign-in has no linked employee). */
+export interface Profile {
+  emp_no: number; first_name: string; last_name: string; gender: string; birth_date: string; hire_date: string;
+  as_of: string; dept_no: string | null; dept_name: string | null; title: string | null;
+  salary: Salary | null; pending_salary: Salary | null;
+  salaries: Salary[]; titles: Title[];
+  departments: { dept_no: string; dept_name: string; from_date: string; to_date: string }[];
+  manages: { dept_no: string; dept_name: string }[];
+}
 /** GET /manager/dashboard. `departments` is empty when the caller manages no department today (then nothing else is sent). */
 export interface TeamDashboard {
   departments: { dept_no: string; dept_name: string }[];
@@ -119,6 +128,7 @@ export const api = {
   hireTitles: () => get<string[]>("/hr/titles"),
   createEmployee: (employee: NewEmployee) => post<CreatedEmployee>("/hr/employees", employee),
   dashboard: () => get<Dashboard>("/hr/dashboard"),
+  profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
   changeSalary: (id: string, salary: number, effective_date: string) =>

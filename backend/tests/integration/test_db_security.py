@@ -29,9 +29,19 @@ def test_app_role_cannot_bypass_rls():
     assert row == (False, False)
 
 
-@pytest.mark.parametrize("role", ["employee", "", "admin", "HR_ADMIN"])
-def test_unprivileged_or_unknown_roles_see_no_salaries(db_as, role):
+@pytest.mark.parametrize("role", ["", "admin", "HR_ADMIN"])
+def test_unknown_roles_see_no_salaries_not_even_their_own(db_as, role):
     with db_as(role, emp_no=110039) as cur:
+        assert visible_salary_emps(cur) == set()
+
+
+def test_an_employee_sees_only_their_own_salary(db_as):
+    """07_self_service.sql: every known role may read its own rows; for an employee that is all they may read."""
+    with db_as("employee", emp_no=10002) as cur:
+        assert visible_salary_emps(cur) == {10002}
+        cur.execute("SELECT count(*) AS n FROM hr.salaries WHERE emp_no = 10001")   # asking for someone else's
+        assert cur.fetchone()["n"] == 0
+    with db_as("employee", emp_no=None) as cur:                                      # no employee number: nothing
         assert visible_salary_emps(cur) == set()
 
 
@@ -48,9 +58,9 @@ def test_manager_sees_only_current_department(db_as):
         assert visible_salary_emps(cur) == FINANCE_PEOPLE
 
 
-def test_former_or_missing_manager_sees_nothing(db_as):
-    with db_as("manager", emp_no=110022) as cur:      # managed Marketing until 1991
-        assert visible_salary_emps(cur) == set()
+def test_former_or_missing_manager_sees_only_their_own(db_as):
+    with db_as("manager", emp_no=110022) as cur:      # managed Marketing until 1991: no staff, just their own pay
+        assert visible_salary_emps(cur) == {110022}
     with db_as("manager", emp_no=None) as cur:
         assert visible_salary_emps(cur) == set()
 
