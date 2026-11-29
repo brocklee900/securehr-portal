@@ -10,6 +10,10 @@ jenkins:
       userNameField: preferred_username
       groupsFieldName: roles
       logoutFromOpenidProvider: true
+  # Least privilege: only HR admins (who double as this project's CI admins) can use Jenkins at all. Managers and
+  # employees can sign in through SSO but get "access denied": build logs can expose internal details, and with
+  # automatic deploys a build of main changes the live site. A real deployment would use a dedicated developer / CI
+  # group instead of an HR role (security review, finding 7).
   authorizationStrategy:
     roleBased:
       roles:
@@ -20,14 +24,6 @@ jenkins:
             entries:
               - group: hr_admin
               - user: alice.hr
-          - name: dev
-            permissions:
-              - Overall/Read
-              - Job/Build
-              - Job/Read
-            entries:
-              - group: manager
-              - group: employee
 unclassified:
   location:
     url: https://jenkins.${SECUREHR_DOMAIN:-localhost}/

@@ -18,7 +18,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 | 4 | Manager salary scoping must use current management and current department only | Medium | **Verified by tests**: former managers, people who moved departments and missing employee numbers get nothing |
 | 5 | Database security rules rely on the API to state the caller's role | Medium | **Accepted**, see below |
 | 6 | Jenkins has the Docker socket mounted and opened to all users in the container | High (local demo) | **Accepted for the demo**, see below |
-| 7 | Any signed-in manager or employee can trigger Jenkins builds | Medium | **Open**: recommended change below |
+| 7 | Any signed-in manager or employee could trigger Jenkins builds | Medium | **Fixed**: only HR admins can use Jenkins at all |
 | 8 | TLS stops at Nginx; traffic between containers is plain HTTP | Medium | **Accepted** with note |
 | 9 | Keycloak runs in `start-dev` mode and the frontend runs the Vite dev server | Medium | **Accepted on laptops**; the shared server runs production modes (README step 8) |
 | 10 | Multi-factor authentication not implemented | Low to Medium | **Descoped** |
@@ -44,6 +44,8 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 **3. Audit log access.** The first version of the audit viewer failed because the application's database user could only insert into the log. The application's database user may append entries and may read them only when the request's role is `hr_admin` (row-level security on `app.audit_log`). It cannot UPDATE, DELETE or TRUNCATE them, even as `hr_admin`. Reading the log is itself logged.
 
 **4. Manager scoping.** Salary access for managers is limited to people currently in a department the manager currently manages. The first demo manager number belonged to a *former* manager (term ended 1991), which showed how easy it is to get the dates wrong. The tests now pin it down: former managers, people who moved departments, and tokens with no employee number all get no salary data (fail closed).
+
+**7. Jenkins access.** `jenkins/casc.yaml` used to give every manager and employee `Job/Build`. Builds run repository code with Docker access (finding 6), and with automatic deploys a build of `main` changes the live site, so building was effectively deploying. Jenkins is now limited to HR admins: managers and employees can still sign in through SSO but get "access denied" and cannot see jobs or build logs (which can expose internal details). Pushes still start builds through the Gitea webhook. Remaining limitations: HR admins double as CI admins here; a real deployment would map a dedicated developer or CI-admin group instead, and protect `main` so only reviewed code can reach it.
 
 ### What is in place (positives)
 - Authorisation at three layers: UI, API role checks, and Postgres row-level security.
@@ -96,7 +98,6 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 **14. 401s not audited.** Requests without a valid identity are not logged, because anyone on the network could otherwise fill the audit table with junk rows. Keycloak records login failures itself.
 
 ### Open: recommended next steps
-- **7. Restrict who can build in Jenkins.** More important with automatic deploys: a build of `main` now changes the live site. Deploys only run after every stage passed, only from `main`, and only touch backend, frontend and nginx, but whoever can push to `main` or start builds controls what the server runs. `jenkins/casc.yaml` gives managers and employees `Job/Build`. Builds run repository code with Docker access, so building should be limited to `hr_admin` or a dedicated developer role. Branch builds from the GitHub repository carry the same risk: only trusted people should be able to push branches.
 - **12. Frontend scanning.** Triage the 4 npm advisories (`npm audit`), then add `npm audit --audit-level=high` to the pipeline and scan the frontend image with Trivy.
 - **15. Rate limiting.** Add a limit at Nginx (`limit_req`) for `/api/`.
 - Search currently treats `%` and `_` typed by the user as wildcards (harmless, but unescaped).

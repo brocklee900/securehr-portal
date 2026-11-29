@@ -134,7 +134,7 @@ Use **Test connection** and **Test authentication**, then Save.
    ```bash
    docker compose exec -u root jenkins chmod 666 /var/run/docker.sock
    ```
-2. Open https://jenkins.localhost. It redirects to Keycloak; sign in as `alice.hr` (an admin). Other roles get read and build access only.
+2. Open https://jenkins.localhost. It redirects to Keycloak; sign in as `alice.hr` (an admin). Only HR admins can use Jenkins: managers and employees can sign in but get "access denied" (least privilege, security review finding 7).
 3. New Item → name `securehr-portal` → **Multibranch Pipeline** → Branch Sources → GitHub → paste your repo URL (add a token credential if the repo is private) → Save. Jenkins scans the repo, finds the `Jenkinsfile`, and builds `main`.
 4. Webhooks need a public address, so builds are started with **Scan Repository Now** / **Build Now** locally.
 
@@ -225,7 +225,7 @@ Renew the certificates by re-running `get-public-certs.sh` (they last 90 days; i
 **8e. Keycloak, Jenkins, Gitea.** Same as steps 4 to 7 with your domain instead of `localhost` (e.g. https://auth.myteam.duckdns.org/admin, https://jenkins.myteam.duckdns.org). Then, before telling anyone the address:
 - Give the LDAP demo users real passwords, or replace them with your team's accounts in `ldap/bootstrap.ldif` before first start. `Passw0rd!` must not be on the internet.
 - Disable or re-password `admin.local` in Keycloak.
-- Jenkins' Docker access (step 5) is effectively root on the server: limit **Job/Build** to HR admins (security review, finding 7).
+- Jenkins' Docker access (step 5) is effectively root on the server, so only HR admins can use Jenkins (`jenkins/casc.yaml`; security review, finding 7). Keep it that way.
 
 **8f. Using it as a team.**
 - Everyone: https://portal.myteam.duckdns.org and the other three sites.
@@ -251,7 +251,7 @@ Renew the certificates by re-running `get-public-certs.sh` (they last 90 days; i
    ```
 4. Push a small commit to Gitea and watch the build: its last stage should end with `Deployed <commit>`.
 
-Push every change to both GitHub and Gitea (the same commits), so the server's checkout and Jenkins agree. If the Deploy stage says it "cannot move the server's checkout forward", someone changed code on the server: commit or undo it there and re-run the build. A rollback restores the previous code but not database rule changes. Jenkins can now change the live site, so limit **Job/Build** to HR admins (security review, finding 7).
+Push every change to both GitHub and Gitea (the same commits), so the server's checkout and Jenkins agree. If the Deploy stage says it "cannot move the server's checkout forward", someone changed code on the server: commit or undo it there and re-run the build. A rollback restores the previous code but not database rule changes. Jenkins can now change the live site; only HR admins can use it (security review, finding 7).
 
 ### Stopping and resuming
 Data lives in Docker volumes and survives restarts.
@@ -299,7 +299,7 @@ The same script runs as the **Integration tests** stage in Jenkins (results publ
 | Signed in but "No portal role assigned" | The user has no group carrying a realm role. |
 | Manager sees no salaries anywhere | `emp_no` claim missing (step 4a or mapper in 4c), or the number is not a *current* manager. |
 | Jenkins 502 | Jenkins is restarting or failed on startup: `docker compose logs --no-log-prefix jenkins \| head -60`. Then `docker compose restart nginx`. |
-| Jenkins: "Access Denied ... missing Overall/Read" after login | Jenkins sees no groups: add the `roles` mapper (step 4e) and check `groupsFieldName: roles` in `jenkins/casc.yaml`. |
+| Jenkins: "Access Denied ... missing Overall/Read" after login | Expected for managers and employees (only HR admins may use Jenkins). For an HR admin, Jenkins sees no groups: add the `roles` mapper (step 4e) and check `groupsFieldName: roles` in `jenkins/casc.yaml`. |
 | Jenkins "Oops!" page after being logged in a while | Token refresh failure caused by `rootURLFromRequest`; it must not be set in `casc.yaml` (already removed). |
 | Build: `docker: not found` or `permission denied ... docker.sock` | Rebuild Jenkins (`docker compose up -d --build jenkins`), then run the `chmod 666` command from step 5. |
 | Build: `Invalid option type` or `expecting '}'` in the Jenkinsfile | A plugin is missing from `jenkins/Dockerfile`, or the file was damaged by pasting. Check braces: `grep -o '{' Jenkinsfile \| wc -l` equals `grep -o '}' Jenkinsfile \| wc -l`. |
