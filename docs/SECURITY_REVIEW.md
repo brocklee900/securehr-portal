@@ -96,7 +96,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 **14. 401s not audited.** Requests without a valid identity are not logged, because anyone on the network could otherwise fill the audit table with junk rows. Keycloak records login failures itself.
 
 ### Open: recommended next steps
-- **7. Restrict who can build in Jenkins.** `jenkins/casc.yaml` gives managers and employees `Job/Build`. Builds run repository code with Docker access, so building should be limited to `hr_admin` or a dedicated developer role. Branch builds from the GitHub repository carry the same risk: only trusted people should be able to push branches.
+- **7. Restrict who can build in Jenkins.** More important with automatic deploys: a build of `main` now changes the live site. Deploys only run after every stage passed, only from `main`, and only touch backend, frontend and nginx, but whoever can push to `main` or start builds controls what the server runs. `jenkins/casc.yaml` gives managers and employees `Job/Build`. Builds run repository code with Docker access, so building should be limited to `hr_admin` or a dedicated developer role. Branch builds from the GitHub repository carry the same risk: only trusted people should be able to push branches.
 - **12. Frontend scanning.** Triage the 4 npm advisories (`npm audit`), then add `npm audit --audit-level=high` to the pipeline and scan the frontend image with Trivy.
 - **15. Rate limiting.** Add a limit at Nginx (`limit_req`) for `/api/`.
 - Search currently treats `%` and `_` typed by the user as wildcards (harmless, but unescaped).
@@ -109,7 +109,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 | Three roles with enforced permissions | Met (API and database; tested) |
 | Browse, search and filter employees, departments, titles, salaries | Met; the portal runs on the full migrated dataset, and the automated tests use a small fixed dataset |
 | GitHub and Jenkins sign-in through the same SSO | **Jenkins met; GitHub not met.** GitHub's native SAML SSO needs a paid Enterprise plan; see below. |
-| Automated build, test and deploy pipeline triggered by commits | Pipeline met; commit-triggered webhooks need a public address (builds are started manually); deploy stage only validates the compose file |
+| Automated build, test and deploy pipeline triggered by commits | Pipeline met; commit-triggered webhooks need a public address (builds are started manually); the deploy stage updates the live site after a green build on `main` once switched on (README step 8g), with a health check and automatic code rollback |
 | TLS on all services | Met at the edge; internal hops are plain HTTP (finding 8) |
 | Search under 2 seconds on the full dataset | **Not yet measured.** Indexes are in place (trigram, partial); time a few searches on the full data and record the result for the report |
 | Audit logging of data access | Met, including denied requests |

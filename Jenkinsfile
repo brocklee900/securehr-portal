@@ -30,9 +30,14 @@ pipeline {
         stage('Container')   { steps { sh 'docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache aquasec/trivy:latest image --ignore-unfixed --exit-code 1 --severity HIGH,CRITICAL securehr/backend:${GIT_COMMIT}' } }
       }
     }
-    stage('Deploy to staging') {
+    stage('Deploy script checks') {
+      steps { sh 'bash scripts/test_deploy.sh' }
+    }
+    stage('Deploy') {
+      // Runs only on main, and only if every stage above passed. On the shared server (DEPLOY_DIR set, README step 8h)
+      // it updates the live site and rolls back if it does not come up healthy; elsewhere it validates the Compose file.
       when { branch 'main' }
-      steps { sh 'cp .env.example .env && docker compose config -q' }
+      steps { sh 'bash scripts/deploy.sh' }
     }
   }
 }

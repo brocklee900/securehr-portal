@@ -1,0 +1,11 @@
+# Switches on automatic deploys from Jenkins. Shared server only: enable it in the server's .env with
+#   DEPLOY_DIR=/home/ubuntu/securehr-portal
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.deploy.yml
+# (README step 8h). Jenkins then sees the server's checkout at the same path as on the host, so the Compose files
+# it runs there mount the same host folders, and scripts/deploy.sh can update the live stack after a green build.
+services:
+  jenkins:
+    environment:
+      DEPLOY_DIR: ${DEPLOY_DIR:?set DEPLOY_DIR in .env to the server's checkout}
+    volumes:
+      - ${DEPLOY_DIR}:${DEPLOY_DIR}

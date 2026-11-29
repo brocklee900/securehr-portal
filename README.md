@@ -138,7 +138,7 @@ Use **Test connection** and **Test authentication**, then Save.
 3. New Item → name `securehr-portal` → **Multibranch Pipeline** → Branch Sources → GitHub → paste your repo URL (add a token credential if the repo is private) → Save. Jenkins scans the repo, finds the `Jenkinsfile`, and builds `main`.
 4. Webhooks need a public address, so builds are started with **Scan Repository Now** / **Build Now** locally.
 
-**Pipeline stages:** Lint (ruff, eslint, tsc) → Unit tests → Integration tests → Build images → Security scans (pip-audit, Trivy) → Deploy to staging (validates the compose file only).
+**Pipeline stages:** Lint (ruff, eslint, tsc) → Unit tests → Integration tests → Monitoring checks → Build images → Security scans (pip-audit, Trivy) → Deploy script checks → Deploy. On `main` only, after every other stage passed, Deploy updates the live site on the shared server once switched on (step 8g); anywhere else it only validates the Compose file.
 
 ### 6. Try it
 
@@ -234,8 +234,24 @@ Renew the certificates by re-running `get-public-certs.sh` (they last 90 days; i
   ```bash
   ssh -i yourkey.pem -N -L 5433:127.0.0.1:5432 ubuntu@myteam.duckdns.org
   ```
-- Deploy new code on the server: `git pull && docker compose up -d --build`.
+- Deploy new code: automatic once step 8g is done (push to Gitea; a green build on `main` deploys). Without it, on the server: `git pull && docker compose up -d --build backend frontend && docker compose restart nginx`, plus any new `db/post/*.sql` file.
 - Stop/start the EC2 instance from the console when not in use; the stack restarts on boot (`restart: unless-stopped`), but re-run the Jenkins `chmod` from step 5 if builds need Docker.
+
+**8g. Automatic deploys (optional, recommended).** After a green build on `main`, Jenkins updates the live site itself: it moves the server's checkout forward to exactly the commit it tested, applies any changed `db/post/*.sql` rule files, rebuilds backend, frontend and nginx (never Jenkins, the databases, Keycloak, LDAP or Gitea), checks the API and frontend answer, and rolls the code back if they do not. To switch it on, on the server:
+1. Make sure the server's checkout is on `main` with no code changes of its own: `git status` should list nothing except files you changed on purpose and never commit (like `ldap/bootstrap.ldif`); `.env` is ignored by git.
+2. Add two lines to `.env`:
+   ```
+   DEPLOY_DIR=/home/ubuntu/securehr-portal
+   COMPOSE_FILE=docker-compose.yml:docker-compose.deploy.yml
+   ```
+3. Recreate Jenkins so it can see the checkout, then re-open Docker for it:
+   ```bash
+   docker compose up -d jenkins
+   docker compose exec -u root jenkins chmod 666 /var/run/docker.sock
+   ```
+4. Push a small commit to Gitea and watch the build: its last stage should end with `Deployed <commit>`.
+
+Push every change to both GitHub and Gitea (the same commits), so the server's checkout and Jenkins agree. If the Deploy stage says it "cannot move the server's checkout forward", someone changed code on the server: commit or undo it there and re-run the build. A rollback restores the previous code but not database rule changes. Jenkins can now change the live site, so limit **Job/Build** to HR admins (security review, finding 7).
 
 ### Stopping and resuming
 Data lives in Docker volumes and survives restarts.
@@ -262,6 +278,7 @@ See **[monitoring setup and incident runbook](docs/MONITORING.md)** for starting
 |---|---|---|
 | Unit (104) | `cd backend && pytest -q` | Role logic, token claims, denial auditing, new-employee validation rules, salary-change rules, the LDAP lookup (against an in-memory directory), and the search-count and dashboard caches. No database needed; integration tests are skipped. |
 | Integration (330, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
+| Deploy script | `bash scripts/test_deploy.sh` | Real git repositories and a fake `docker`: a normal deploy, deploys not switched on, a server that cannot fast-forward, rollback after a failed health check, a detached (Jenkins-style) checkout, re-running a commit. Needs only bash and git. |
 | Monitoring | `python scripts/test_monitoring.py` | SLO rule scenarios, real Nginx log collection and rotation, and Discord payloads sent to a local mock webhook. |
 
 The integration suite checks that: tokens with a wrong audience, wrong issuer, bad signature, `alg: none` or expired are rejected; every data endpoint needs a login; search, paging and department filters return exactly the expected people (including an employee who moved departments); employees only ever get their own salary, and only through My profile; managers see only their **current** department (former managers and missing employee numbers see nothing); the audit log is HR-only, append-only, records denied requests, and audits its own reads; and, directly in Postgres without the API, row-level security holds and the app's database user cannot update or delete HR data or bypass the rules. For creating employees it checks that all four tables are filled together or not at all, that only `hr_admin` can do it (API and database each, separately), that clients cannot choose the employee number, and that the audit entry holds no personal data. For salary changes it checks that the old salary is closed and the new one added together, that only `hr_admin` can do it (API and database separately), that own and other HR admins' salaries are refused (and refused if LDAP is down), that past dates, a second pending change, and editing amounts or start dates are refused in the database itself, and that the audit entry holds no amounts. The integration tests replace LDAP with a fake directory (employee 10004 plays an HR admin).
