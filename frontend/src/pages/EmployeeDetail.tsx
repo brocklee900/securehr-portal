@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { api, EmployeeRow, Salary, Title } from "../api";
 import { canSeeSalary, Role } from "../auth";
 import SalaryChange from "./SalaryChange";
+import TitleChange from "./TitleChange";
 import { Alert, Card, Listy, Result, Space, Spin } from "antd";
 
 const CURRENT = "9999-01-01";
@@ -21,6 +22,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
   const [salaries, setSalaries] = useState<Salary[] | null>(null);
   const [salaryMsg, setSalaryMsg] = useState("");
   const [notFound, setNotFound] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);   // bumped after a title change, so the salary box reloads too
 
   const loadSalaries = useCallback(() => {
     if (!canSeeSalary(role)) return;
@@ -28,12 +30,22 @@ export default function EmployeeDetail({ role }: { role: Role }) {
     api.salaries(id).then(setSalaries).catch(() => setSalaryMsg("Salary data not available for this employee."));
   }, [id, role]);
 
-  useEffect(() => {
-    setNotFound(false);
+  const loadEmployee = useCallback(() => {
     api.employee(id).then(setEmp).catch(() => { setEmp(null); setNotFound(true); });
     api.titles(id).then(setTitles).catch(() => setTitles([]));
+  }, [id]);
+
+  useEffect(() => {
+    setNotFound(false);
+    loadEmployee();
     loadSalaries();
-  }, [id, loadSalaries]);
+  }, [loadEmployee, loadSalaries]);
+
+  const afterTitleChange = useCallback(() => {
+    loadEmployee();
+    loadSalaries();
+    setRefreshKey((k) => k + 1);
+  }, [loadEmployee, loadSalaries]);
 
   const today = new Date();
   const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -75,6 +87,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
           itemRender={(item) => item.content} 
       />
       </Card>
+      {role === "hr_admin" && <TitleChange key={`title-${id}`} empNo={id} onChanged={afterTitleChange} />}
 
       {canSeeSalary(role) && (
         <>
@@ -93,7 +106,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
           />
             </Card>
             
-          {role === "hr_admin" && <SalaryChange key={id} empNo={id} onChanged={loadSalaries} />}
+          {role === "hr_admin" && <SalaryChange key={`salary-${id}`} empNo={id} onChanged={loadSalaries} refreshKey={refreshKey} />}
         </>
       )}
       </Space>

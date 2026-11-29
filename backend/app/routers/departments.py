@@ -37,8 +37,9 @@ def department_employees(dept_no: str, page: int = Query(1, ge=1), page_size: in
     with session(user, "list", f"departments/{dept_no}/employees", {"page": page}) as cur:
         cur.execute("""SELECT e.emp_no, e.first_name, e.last_name, t.title
                        FROM dept_emp de JOIN employees e ON e.emp_no = de.emp_no
-                       LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.to_date = %s
+                       LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.from_date <= CURRENT_DATE
+                                         AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE
                        WHERE de.dept_no = %s AND de.to_date = %s
                        ORDER BY e.last_name, e.first_name LIMIT %s OFFSET %s""",
-                    (CURRENT, dept_no, CURRENT, page_size, (page - 1) * page_size))
+                    (dept_no, CURRENT, page_size, (page - 1) * page_size))
         return cur.fetchall()

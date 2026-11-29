@@ -53,7 +53,8 @@ def search_employees(
     base = f"""FROM employees e
       LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.to_date = %(cur)s
       LEFT JOIN departments d ON d.dept_no = de.dept_no
-      LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.to_date = %(cur)s {clause}"""
+      LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.from_date <= CURRENT_DATE
+                        AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE {clause}"""
     # Only allowlisted columns and validated directions enter the SQL ordering.
     order = ", ".join(f"{column} {sort_dir.upper()} NULLS LAST" for column in SORT_COLUMNS[sort_by])
     order += ", e.emp_no ASC"
@@ -87,8 +88,10 @@ def get_employee(emp_no: int, user: User = Depends(current_user)):
                        FROM employees e
                        LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.to_date = %s
                        LEFT JOIN departments d ON d.dept_no = de.dept_no
-                       LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.to_date = %s
-                       WHERE e.emp_no = %s""", (CURRENT, CURRENT, emp_no))
+                       LEFT JOIN titles t ON t.emp_no = e.emp_no
+                                         AND t.from_date <= CURRENT_DATE
+                                         AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE
+                       WHERE e.emp_no = %s""", (CURRENT, emp_no))
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "Employee not found")

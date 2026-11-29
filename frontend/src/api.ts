@@ -31,6 +31,17 @@ export interface SalaryChangeStatus {
   earliest_date: string; latest_date: string;
 }
 export interface SalaryChanged extends Salary { emp_no: number; previous: Salary }
+/** GET /hr/employees/{n}/title-change: everything the title-change form needs. */
+export interface TitleChangeStatus {
+  can_change: boolean; reason: string | null;
+  current: Title | null;   // the title in effect today
+  pending: Title | null;   // a change that starts later (at most one)
+  titles: string[];        // titles that can be given (excludes the current one)
+  earliest_date: string; latest_date: string;
+}
+export interface TitleChanged extends Title {
+  emp_no: number; previous: Title; salary?: { salary: number; previous: number };
+}
 /** GET /me/profile: the signed-in person's own record (404 when the sign-in has no linked employee). */
 export interface Profile {
   emp_no: number; first_name: string; last_name: string; gender: string; birth_date: string; hire_date: string;
@@ -131,6 +142,9 @@ export const api = {
   profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
+  titleChangeStatus: (id: string) => get<TitleChangeStatus>(`/hr/employees/${id}/title-change`),
+  changeTitle: (id: string, title: string, effective_date: string, salary?: number) =>
+    post<TitleChanged>(`/hr/employees/${id}/titles`, salary === undefined ? { title, effective_date } : { title, effective_date, salary }),
   changeSalary: (id: string, salary: number, effective_date: string) =>
     post<SalaryChanged>(`/hr/employees/${id}/salaries`, { salary, effective_date }),
   department: (no: string) => get<{ dept_no: string; dept_name: string; managers: { emp_no: number; first_name: string; last_name: string }[] }>(`/departments/${no}`),

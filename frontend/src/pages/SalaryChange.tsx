@@ -11,8 +11,9 @@ const money = (n: number) => `$${n.toLocaleString()}`;
 interface Errors { salary?: string; effective_date?: string }
 
 /** HR admins only: change an employee's salary. Shown on the employee page under the salary history.
- *  `onChanged` lets the page reload the history after a change. */
-export default function SalaryChange({ empNo, onChanged }: { empNo: string; onChanged: () => void }) {
+ *  `onChanged` lets the page reload the history after a change; a new `refreshKey` reloads this box (for example
+ *  after a promotion that included a raise). */
+export default function SalaryChange({ empNo, onChanged, refreshKey = 0 }: { empNo: string; onChanged: () => void; refreshKey?: number }) {
   const [status, setStatus] = useState<SalaryChangeStatus | null>(null);
   const [loadError, setLoadError] = useState("");
   const [salary, setSalary] = useState("");
@@ -30,7 +31,7 @@ export default function SalaryChange({ empNo, onChanged }: { empNo: string; onCh
       .catch((e) => setLoadError(e instanceof ApiError ? e.message : `Could not reach the server: ${String(e)}`));
   }, [empNo]);
 
-  useEffect(load, [load]);
+  useEffect(load, [load, refreshKey]);
 
   if (loadError) return <Alert type="error" showIcon title={`Salary changes unavailable: ${loadError}`} />;
   if (!status) return <Spin description="Loading salary change options…" />;

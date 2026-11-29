@@ -1,4 +1,4 @@
-"""HR-admin-only operations: hiring, salary changes and the HR dashboard. Every route here needs the hr_admin role. The router itself
+"""HR-admin-only operations: hiring, salary and title changes, and the HR dashboard. Every route here needs the hr_admin role. The router itself
 carries that requirement, so a route added later is protected by default, and Postgres row-level security
 independently refuses the same writes for any other role (db/post/04_hr_write_access.sql, 05_hr_salary_adjust.sql)."""
 from datetime import date, timedelta
@@ -128,6 +128,15 @@ def create_employee(body: NewEmployee, user: User = Depends(ONLY_HR)):
 #     current salary started;
 #   * at most one pending change: if the current salary itself starts in the future, nothing more can be added.
 
+def _effective_today_to_a_year_ahead(value: date) -> date:
+    """Shared rule for salary and title changes: today or later (history is never rewritten), at most a year ahead."""
+    if value < date.today():
+        raise ValueError("cannot be in the past")
+    if value > date.today() + timedelta(days=MAX_DAYS_AHEAD):
+        raise ValueError("cannot be more than a year in the future")
+    return value
+
+
 class SalaryChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -137,31 +146,34 @@ class SalaryChange(BaseModel):
     @field_validator("effective_date")
     @classmethod
     def _today_to_a_year_ahead(cls, value: date) -> date:
-        if value < date.today():
-            raise ValueError("cannot be in the past")
-        if value > date.today() + timedelta(days=MAX_DAYS_AHEAD):
-            raise ValueError("cannot be more than a year in the future")
-        return value
+        return _effective_today_to_a_year_ahead(value)
 
 
-def _who_blocks(user: User, emp_no: int) -> str | None:
-    """Why this HR admin may not change this employee's salary, or None if they may.
+def _who_blocks(user: User, emp_no: int, thing: str = "salary") -> str | None:
+    """Why this HR admin may not change this employee's salary or title (`thing`), or None if they may.
     Raises HTTPException(503) when LDAP cannot be asked (the change is refused, never allowed)."""
     if user.emp_no is not None and user.emp_no == emp_no:
-        return "own salary"
+        return f"own {thing}"
     try:
         if is_hr_admin(emp_no):
             return "target is an HR admin"
     except HrLookupUnavailable as exc:
-        raise HTTPException(503, "Cannot check whether this employee is an HR admin right now, so salary "
-                                 "changes are unavailable. Try again later.") from exc
+        raise HTTPException(503, "Cannot check whether this employee is an HR admin right now, so "
+                                 f"{thing} changes are unavailable. Try again later.") from exc
     return None
 
 
-BLOCK_MESSAGES = {
-    "own salary": "You cannot change your own salary.",
-    "target is an HR admin": "HR admins cannot change the salary of another HR admin.",
-}
+def _block_message(blocked: str, thing: str = "salary") -> str:
+    if blocked.startswith("own "):
+        return f"You cannot change your own {thing}."
+    return f"HR admins cannot change the {thing} of another HR admin."
+
+
+def _refuse(user: User, resource: str, blocked: str, thing: str) -> HTTPException:
+    """Audit a refused change (in its own transaction, so it is kept) and return the 403 to raise."""
+    with session(user, "denied", resource, {"method": "POST", "reason": blocked}):
+        pass
+    return HTTPException(403, _block_message(blocked, thing))
 
 
 def _current_and_pending(cur, emp_no: int, lock: bool = False):
@@ -172,12 +184,16 @@ def _current_and_pending(cur, emp_no: int, lock: bool = False):
     return cur.fetchone()
 
 
+def _employee_exists(cur, emp_no: int) -> bool:
+    cur.execute("SELECT 1 FROM employees WHERE emp_no = %s", (emp_no,))
+    return cur.fetchone() is not None
+
+
 @router.get("/employees/{emp_no}/salary-change")
 def salary_change_status(emp_no: int, user: User = Depends(ONLY_HR)):
     """What the salary-change form needs: whether a change is allowed, the current salary and any pending change."""
     with session(user, "read", f"hr/employees/{emp_no}/salary-change") as cur:
-        cur.execute("SELECT 1 FROM employees WHERE emp_no = %s", (emp_no,))
-        if cur.fetchone() is None:
+        if not _employee_exists(cur, emp_no):
             raise HTTPException(404, "Employee not found")
         open_row = _current_and_pending(cur, emp_no)
         cur.execute("SELECT salary, from_date, to_date FROM salaries WHERE emp_no = %s AND from_date <= %s "
@@ -185,7 +201,7 @@ def salary_change_status(emp_no: int, user: User = Depends(ONLY_HR)):
         in_effect = cur.fetchone()
     pending = open_row if open_row and open_row["from_date"] > date.today() else None
     blocked = _who_blocks(user, emp_no)
-    reason = BLOCK_MESSAGES.get(blocked or "")
+    reason = _block_message(blocked) if blocked else None
     if reason is None and open_row is None:
         reason = "This employee has no current salary (they may have left), so it cannot be changed."
     elif reason is None and pending is not None:
@@ -199,49 +215,164 @@ def _field_error(field: str, msg: str) -> HTTPException:
     return HTTPException(422, [{"type": "value_error", "loc": ["body", field], "msg": msg}])
 
 
+def _apply_salary_change(cur, emp_no: int, salary: int, effective: date) -> dict:
+    """Inside the caller's transaction: lock the current salary, add the new one and close the current one.
+    Returns the salary row that was current. Raises HTTPException (and so rolls everything back) if not allowed."""
+    current = _current_and_pending(cur, emp_no, lock=True)
+    if current is None:
+        if not _employee_exists(cur, emp_no):
+            raise HTTPException(404, "Employee not found")
+        raise HTTPException(409, "This employee has no current salary (they may have left, or it was "
+                                 "changed a moment ago). Reload and try again.")
+    if current["from_date"] > date.today():
+        raise HTTPException(409, f"A salary change is already pending (from {current['from_date']}). "
+                                 "Only one can be pending.")
+    if effective <= current["from_date"]:
+        raise _field_error("effective_date", f"must be after {current['from_date']}, when the current "
+                                             "salary started")
+    if salary == current["salary"]:
+        raise _field_error("salary", "is the same as the current salary")
+    cur.execute("INSERT INTO salaries (emp_no, salary, from_date, to_date) VALUES (%s, %s, %s, %s)",
+                (emp_no, salary, effective, CURRENT))
+    cur.execute("UPDATE salaries SET to_date = %s WHERE emp_no = %s AND from_date = %s AND to_date = %s",
+                (effective, emp_no, current["from_date"], CURRENT))
+    if cur.rowcount != 1:      # cannot happen while the row is locked; never commit a half change
+        raise HTTPException(409, "The current salary changed a moment ago. Reload and try again.")
+    return current
+
+
+def _database_refusal(exc: Exception, thing: str) -> HTTPException:
+    """Map Postgres' own refusals (the 05/08 rules) to API errors."""
+    if isinstance(exc, (psycopg.errors.UniqueViolation, psycopg.errors.ExclusionViolation)):
+        return HTTPException(409, f"The {thing} changed a moment ago. Reload and try again.")
+    if isinstance(exc, psycopg.errors.InsufficientPrivilege):
+        return HTTPException(403, f"The database refused this {thing} change.")
+    return HTTPException(409, getattr(exc.diag, "message_primary", None) or f"The database refused this {thing} change.")
+
+
+DB_REFUSALS = (psycopg.errors.UniqueViolation, psycopg.errors.ExclusionViolation,
+               psycopg.errors.InsufficientPrivilege, psycopg.errors.CheckViolation)
+
+
 @router.post("/employees/{emp_no}/salaries", status_code=201)
 def change_salary(emp_no: int, body: SalaryChange, user: User = Depends(ONLY_HR)):
     resource = f"employees/{emp_no}/salaries"
     blocked = _who_blocks(user, emp_no)       # asks LDAP before the transaction, so no row is locked meanwhile
     if blocked:
-        with session(user, "denied", resource, {"method": "POST", "reason": blocked}):
-            pass
-        raise HTTPException(403, BLOCK_MESSAGES[blocked])
+        raise _refuse(user, resource, blocked, "salary")
     try:
         with session(user, "update", resource, audit=False) as cur:
-            current = _current_and_pending(cur, emp_no, lock=True)
-            if current is None:
-                cur.execute("SELECT 1 FROM employees WHERE emp_no = %s", (emp_no,))
-                if cur.fetchone() is None:
-                    raise HTTPException(404, "Employee not found")
-                raise HTTPException(409, "This employee has no current salary (they may have left, or it was "
-                                         "changed a moment ago). Reload and try again.")
-            if current["from_date"] > date.today():
-                raise HTTPException(409, f"A salary change is already pending (from {current['from_date']}). "
-                                         "Only one can be pending.")
-            if body.effective_date <= current["from_date"]:
-                raise _field_error("effective_date", f"must be after {current['from_date']}, when the current "
-                                                     "salary started")
-            if body.salary == current["salary"]:
-                raise _field_error("salary", "is the same as the current salary")
-            cur.execute("INSERT INTO salaries (emp_no, salary, from_date, to_date) VALUES (%s, %s, %s, %s)",
-                        (emp_no, body.salary, body.effective_date, CURRENT))
-            cur.execute("UPDATE salaries SET to_date = %s WHERE emp_no = %s AND from_date = %s AND to_date = %s",
-                        (body.effective_date, emp_no, current["from_date"], CURRENT))
-            if cur.rowcount != 1:      # cannot happen while the row is locked; never commit a half change
-                raise HTTPException(409, "The current salary changed a moment ago. Reload and try again.")
+            current = _apply_salary_change(cur, emp_no, body.salary, body.effective_date)
             # Like hiring, the log records who changed whose salary and when it takes effect, not the amounts.
             write_audit(cur, user, "update", resource, {"effective_date": body.effective_date.isoformat()})
-    except (psycopg.errors.UniqueViolation, psycopg.errors.ExclusionViolation) as exc:
-        raise HTTPException(409, "The salary changed a moment ago. Reload and try again.") from exc
-    except psycopg.errors.InsufficientPrivilege as exc:
-        raise HTTPException(403, "The database refused this salary change.") from exc
-    except psycopg.errors.CheckViolation as exc:
-        raise HTTPException(409, exc.diag.message_primary or "The database refused this salary change.") from exc
+    except DB_REFUSALS as exc:
+        raise _database_refusal(exc, "salary") from exc
     dashboard_cache.invalidate()
     return {"emp_no": emp_no, "salary": body.salary, "from_date": body.effective_date, "to_date": CURRENT,
             "previous": {"salary": current["salary"], "from_date": current["from_date"],
                          "to_date": body.effective_date}}
+
+
+# ---------- Title changes (promotions) ----------
+# Same shape and rules as salary changes (db/post/08_hr_title_change.sql enforces them in Postgres too), and the
+# same titles a new hire can get: "Manager" needs a dept_manager record this does not create. A title change may
+# carry a salary change starting the same day; both are saved together or neither is.
+
+class TitleChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str
+    effective_date: date
+    salary: int | None = Field(None, ge=1, le=MAX_SALARY)   # optional raise (or cut) starting the same day
+
+    @field_validator("title")
+    @classmethod
+    def _assignable_title(cls, value: str) -> str:
+        if value not in HIRE_TITLES:
+            raise ValueError("must be one of: " + ", ".join(HIRE_TITLES))
+        return value
+
+    @field_validator("effective_date")
+    @classmethod
+    def _today_to_a_year_ahead(cls, value: date) -> date:
+        return _effective_today_to_a_year_ahead(value)
+
+
+def _current_title(cur, emp_no: int, lock: bool = False):
+    """The open ('9999-01-01') title row, or None; locked until the transaction ends with lock=True."""
+    cur.execute("SELECT title, from_date, to_date FROM titles WHERE emp_no = %s AND to_date = %s"
+                + (" FOR UPDATE" if lock else ""), (emp_no, CURRENT))
+    return cur.fetchone()
+
+
+@router.get("/employees/{emp_no}/title-change")
+def title_change_status(emp_no: int, user: User = Depends(ONLY_HR)):
+    """What the title-change form needs: whether a change is allowed, the title in effect, any pending change and
+    the titles that can be given."""
+    with session(user, "read", f"hr/employees/{emp_no}/title-change") as cur:
+        if not _employee_exists(cur, emp_no):
+            raise HTTPException(404, "Employee not found")
+        open_row = _current_title(cur, emp_no)
+        cur.execute("""SELECT title, from_date, to_date FROM titles WHERE emp_no = %s AND from_date <= CURRENT_DATE
+                       AND COALESCE(to_date, DATE '9999-01-01') > CURRENT_DATE ORDER BY from_date DESC LIMIT 1""",
+                    (emp_no,))
+        in_effect = cur.fetchone()
+    pending = open_row if open_row and open_row["from_date"] > date.today() else None
+    blocked = _who_blocks(user, emp_no, "title")
+    reason = _block_message(blocked, "title") if blocked else None
+    if reason is None and open_row is None:
+        reason = "This employee has no current title (they may have left), so it cannot be changed."
+    elif reason is None and pending is not None:
+        reason = f"A title change is already pending (from {pending['from_date']}). Only one can be pending."
+    earliest = max(date.today(), open_row["from_date"] + timedelta(days=1)) if open_row else date.today()
+    return {"can_change": reason is None, "reason": reason, "current": in_effect, "pending": pending,
+            "titles": [t for t in HIRE_TITLES if not in_effect or t != in_effect["title"]],
+            "earliest_date": earliest, "latest_date": date.today() + timedelta(days=MAX_DAYS_AHEAD)}
+
+
+@router.post("/employees/{emp_no}/titles", status_code=201)
+def change_title(emp_no: int, body: TitleChange, user: User = Depends(ONLY_HR)):
+    resource = f"employees/{emp_no}/titles"
+    blocked = _who_blocks(user, emp_no, "title")
+    if blocked:
+        raise _refuse(user, resource, blocked, "title")
+    try:
+        with session(user, "update", resource, audit=False) as cur:
+            current = _current_title(cur, emp_no, lock=True)
+            if current is None:
+                if not _employee_exists(cur, emp_no):
+                    raise HTTPException(404, "Employee not found")
+                raise HTTPException(409, "This employee has no current title (they may have left, or it was "
+                                         "changed a moment ago). Reload and try again.")
+            if current["from_date"] > date.today():
+                raise HTTPException(409, f"A title change is already pending (from {current['from_date']}). "
+                                         "Only one can be pending.")
+            if body.effective_date <= current["from_date"]:
+                raise _field_error("effective_date", f"must be after {current['from_date']}, when the current "
+                                                     "title started")
+            if body.title == current["title"]:
+                raise _field_error("title", "is the same as the current title")
+            cur.execute("INSERT INTO titles (emp_no, title, from_date, to_date) VALUES (%s, %s, %s, %s)",
+                        (emp_no, body.title, body.effective_date, CURRENT))
+            cur.execute("UPDATE titles SET to_date = %s WHERE emp_no = %s AND from_date = %s AND to_date = %s",
+                        (body.effective_date, emp_no, current["from_date"], CURRENT))
+            if cur.rowcount != 1:
+                raise HTTPException(409, "The current title changed a moment ago. Reload and try again.")
+            previous_salary = None
+            if body.salary is not None:
+                previous_salary = _apply_salary_change(cur, emp_no, body.salary, body.effective_date)
+            # Titles are directory data, so the log names the new one; salary amounts are never logged.
+            write_audit(cur, user, "update", resource, {"effective_date": body.effective_date.isoformat(),
+                                                        "title": body.title, "with_salary": body.salary is not None})
+    except DB_REFUSALS as exc:
+        raise _database_refusal(exc, "title") from exc
+    dashboard_cache.invalidate()
+    employee_count_cache.invalidate()   # search counts filter on the current title
+    result = {"emp_no": emp_no, "title": body.title, "from_date": body.effective_date, "to_date": CURRENT,
+              "previous": {"title": current["title"], "from_date": current["from_date"], "to_date": body.effective_date}}
+    if previous_salary is not None:
+        result["salary"] = {"salary": body.salary, "previous": previous_salary["salary"]}
+    return result
 
 
 # ---------- Dashboard ----------

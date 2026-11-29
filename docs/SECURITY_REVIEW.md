@@ -32,6 +32,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 | 18 | HR dashboard aggregates every salary in one response | Low | **Mitigated and tested**, see below |
 | 19 | Manager team dashboard | Low | **Mitigated and tested**, see below |
 | 20 | Employees can read their own salary (My profile) | Low | **Mitigated and tested**, see below |
+| 21 | New write path: HR admins can change titles (promotions) | Low | **Mitigated and tested**, see below |
 
 ## Details
 
@@ -78,6 +79,8 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 **19. Manager team dashboard.** Shows a manager only what they could already read one employee at a time: the salaries of current staff in departments they currently manage, here summarised, plus the salary changes HR has scheduled for those people. The API checks the department is one they manage today and audits refusals; row-level security independently limits the salaries the query can read (tested directly in Postgres). Every view is audited, including cached ones. Upcoming changes show the new amount before it takes effect, which is a deliberate choice so managers are not surprised; remove `pending_changes` from `TEAM_SQL` if your policy is that managers learn of raises only once they apply.
 
 **20. Own salary for everyone.** Until this change employees could read no salary rows at all. `07_self_service.sql` adds one read-only row-level security policy: a request with a known role (employee, manager, hr_admin) may read salary rows whose employee number is its own `app.emp_no`. Unknown or empty roles and tokens without an employee number still read nothing; nobody gains any write right (and 05 already refuses changes to one's own salary). The employee number comes from the signed token, so the risk is the same as finding 5: a compromised API could claim any number. Side effect, intended and tested: managers, including former managers, can read their own salary through the salary history endpoint too. Removing the policy or its role check makes the tests fail (mutation-checked).
+
+**21. Title changes.** The second UPDATE the app can make, built exactly like salary changes (finding 17): only `titles.to_date` is updatable, only on the open row and only with `hr_admin`, and a trigger refuses past dates, a second pending change and one's own title (tested directly in Postgres; removing the trigger fails 6 tests). Another HR admin's title is refused via the live LDAP lookup; refusals are audited. A promotion with a raise is one transaction, so a refused raise leaves the title unchanged (tested). The audit entry names the new title (directory data) and whether a salary changed, never amounts. *Manager* cannot be assigned, because manager access is driven by `dept_manager`, which this does not write.
 
 ### Accepted risks and limitations
 
