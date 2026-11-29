@@ -31,6 +31,17 @@ export interface SalaryChangeStatus {
   earliest_date: string; latest_date: string;
 }
 export interface SalaryChanged extends Salary { emp_no: number; previous: Salary }
+/** GET /manager/dashboard. `departments` is empty when the caller manages no department today (then nothing else is sent). */
+export interface TeamDashboard {
+  departments: { dept_no: string; dept_name: string }[];
+  dept_no?: string; dept_name?: string; as_of?: string; headcount?: number;
+  salary?: { count: number; median: number | null; p25: number | null; p75: number | null };
+  salary_bands?: { band_from: number; band_to: number; headcount: number }[];
+  by_title?: { title: string; headcount: number; median_salary: number | null }[];
+  hires_by_year?: { year: number; hires: number }[];
+  pending_changes?: { emp_no: number; first_name: string; last_name: string; current_salary: number | null; new_salary: number; effective_date: string }[];
+  newest?: { emp_no: number; first_name: string; last_name: string; title: string | null; hire_date: string }[];
+}
 /** GET /hr/dashboard. "Current" means in effect today. Medians and quartiles are null when there is no salary data. */
 export interface DashboardDept {
   dept_no: string; dept_name: string; headcount: number;
@@ -108,6 +119,7 @@ export const api = {
   hireTitles: () => get<string[]>("/hr/titles"),
   createEmployee: (employee: NewEmployee) => post<CreatedEmployee>("/hr/employees", employee),
   dashboard: () => get<Dashboard>("/hr/dashboard"),
+  teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
   changeSalary: (id: string, salary: number, effective_date: string) =>
     post<SalaryChanged>(`/hr/employees/${id}/salaries`, { salary, effective_date }),

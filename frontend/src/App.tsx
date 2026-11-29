@@ -2,6 +2,7 @@ import { Link, Route, Routes } from "react-router-dom";
 import { currentRole, keycloak } from "./auth";
 import Audit from "./pages/Audit";
 import Dashboard from "./pages/Dashboard";
+import Team from "./pages/Team";
 import Departments from "./pages/Departments";
 import EmployeeDetail from "./pages/EmployeeDetail";
 import EmployeeSearch from "./pages/EmployeeSearch";
@@ -18,6 +19,7 @@ export default function App() {
   const breadItems = [
     { to: "/", label: "Employees" },
     { to: "/departments", label: "Departments" },
+    ...(role === "manager" ? [{ to: "/team", label: "My team" }] : []),
     ...(role === "hr_admin" ? [{ to: "/dashboard", label: "Dashboard" }, { to: "/employees/new", label: "New employee" },
       { to: "/audit", label: "Audit log" }] : []),
   ].map(({ to, label }) => ({ title: <Link to={to}>{label}</Link> }));
@@ -43,6 +45,7 @@ export default function App() {
         <Route path="/departments" element={<Departments />} />
         <Route path="/audit" element={role === "hr_admin" ? <Audit /> : notAuthorized} />
         <Route path="/dashboard" element={role === "hr_admin" ? <Dashboard /> : notAuthorized} />
+        <Route path="/team" element={role === "manager" ? <Team /> : notAuthorized} />
       </Routes>
     </div>
   );
