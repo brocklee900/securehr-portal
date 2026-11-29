@@ -1,4 +1,4 @@
-"""HR-admin-only operations: hiring, salary and title changes, and the HR dashboard. Every route here needs the hr_admin role. The router itself
+"""HR-admin-only operations: hiring, salary and title changes, department transfers, and the HR dashboard. Every route here needs the hr_admin role. The router itself
 carries that requirement, so a route added later is protected by default, and Postgres row-level security
 independently refuses the same writes for any other role (db/post/04_hr_write_access.sql, 05_hr_salary_adjust.sql)."""
 from datetime import date, timedelta
@@ -373,6 +373,124 @@ def change_title(emp_no: int, body: TitleChange, user: User = Depends(ONLY_HR)):
     if previous_salary is not None:
         result["salary"] = {"salary": body.salary, "previous": previous_salary["salary"]}
     return result
+
+
+# ---------- Department transfers ----------
+# Same shape and rules as salary and title changes (db/post/09_hr_dept_transfer.sql enforces them in Postgres too),
+# plus: a current department manager cannot be moved (their manager record would stay with the old department).
+# Which manager sees an employee's salary follows the department in effect today, so a scheduled transfer moves that
+# access on its start date, not when it is entered.
+
+class Transfer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dept_no: str = Field(pattern=r"^d\d{3}$")
+    effective_date: date
+
+    @field_validator("effective_date")
+    @classmethod
+    def _today_to_a_year_ahead(cls, value: date) -> date:
+        return _effective_today_to_a_year_ahead(value)
+
+
+def _current_membership(cur, emp_no: int, lock: bool = False):
+    """The open ('9999-01-01') department membership, with the department's name, or None."""
+    cur.execute("""SELECT de.dept_no, d.dept_name, de.from_date, de.to_date FROM dept_emp de
+                   JOIN departments d ON d.dept_no = de.dept_no
+                   WHERE de.emp_no = %s AND de.to_date = %s""" + (" FOR UPDATE OF de" if lock else ""),
+                (emp_no, CURRENT))
+    return cur.fetchone()
+
+
+def _managed_now_or_later(cur, emp_no: int) -> list[str]:
+    cur.execute("""SELECT d.dept_name FROM dept_manager dm JOIN departments d ON d.dept_no = dm.dept_no
+                   WHERE dm.emp_no = %s AND dm.to_date > CURRENT_DATE ORDER BY d.dept_name""", (emp_no,))
+    return [r["dept_name"] for r in cur.fetchall()]
+
+
+def _manager_message(names: list[str]) -> str:
+    return (f"This employee manages {', '.join(names)}. Change that department's manager before moving them, or they "
+            "would keep managing it (and seeing its salaries) from another department.")
+
+
+@router.get("/employees/{emp_no}/transfer")
+def transfer_status(emp_no: int, user: User = Depends(ONLY_HR)):
+    """What the transfer form needs: whether a transfer is allowed, the department in effect, any pending transfer
+    and the departments to choose from."""
+    with session(user, "read", f"hr/employees/{emp_no}/transfer") as cur:
+        if not _employee_exists(cur, emp_no):
+            raise HTTPException(404, "Employee not found")
+        open_row = _current_membership(cur, emp_no)
+        cur.execute("""SELECT de.dept_no, d.dept_name, de.from_date, de.to_date FROM dept_emp de
+                       JOIN departments d ON d.dept_no = de.dept_no
+                       WHERE de.emp_no = %s AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
+                       ORDER BY de.from_date DESC LIMIT 1""", (emp_no,))
+        in_effect = cur.fetchone()
+        manages = _managed_now_or_later(cur, emp_no)
+        cur.execute("SELECT dept_no, dept_name FROM departments ORDER BY dept_name")
+        departments = cur.fetchall()
+    pending = open_row if open_row and open_row["from_date"] > date.today() else None
+    blocked = _who_blocks(user, emp_no, "department")
+    reason = _block_message(blocked, "department") if blocked else None
+    if reason is None and open_row is None:
+        reason = "This employee has no current department (they may have left), so they cannot be transferred."
+    elif reason is None and manages:
+        reason = _manager_message(manages)
+    elif reason is None and pending is not None:
+        reason = (f"A transfer to {pending['dept_name']} is already pending (from {pending['from_date']}). "
+                  "Only one can be pending.")
+    current_dept = open_row["dept_no"] if open_row else None
+    earliest = max(date.today(), open_row["from_date"] + timedelta(days=1)) if open_row else date.today()
+    return {"can_change": reason is None, "reason": reason, "current": in_effect, "pending": pending,
+            "departments": [d for d in departments if d["dept_no"] != current_dept],
+            "earliest_date": earliest, "latest_date": date.today() + timedelta(days=MAX_DAYS_AHEAD)}
+
+
+@router.post("/employees/{emp_no}/departments", status_code=201)
+def transfer(emp_no: int, body: Transfer, user: User = Depends(ONLY_HR)):
+    resource = f"employees/{emp_no}/departments"
+    blocked = _who_blocks(user, emp_no, "department")
+    if blocked:
+        raise _refuse(user, resource, blocked, "department")
+    try:
+        with session(user, "update", resource, audit=False) as cur:
+            current = _current_membership(cur, emp_no, lock=True)
+            if current is None:
+                if not _employee_exists(cur, emp_no):
+                    raise HTTPException(404, "Employee not found")
+                raise HTTPException(409, "This employee has no current department (they may have left, or it was "
+                                         "changed a moment ago). Reload and try again.")
+            manages = _managed_now_or_later(cur, emp_no)
+            if manages:
+                raise HTTPException(409, _manager_message(manages))
+            if current["from_date"] > date.today():
+                raise HTTPException(409, f"A transfer to {current['dept_name']} is already pending (from "
+                                         f"{current['from_date']}). Only one can be pending.")
+            if body.effective_date <= current["from_date"]:
+                raise _field_error("effective_date", f"must be after {current['from_date']}, when the current "
+                                                     "department membership started")
+            if body.dept_no == current["dept_no"]:
+                raise _field_error("dept_no", "is the employee's current department")
+            cur.execute("SELECT dept_name FROM departments WHERE dept_no = %s", (body.dept_no,))
+            target = cur.fetchone()
+            if target is None:
+                raise _field_error("dept_no", "Unknown department")
+            cur.execute("INSERT INTO dept_emp (emp_no, dept_no, from_date, to_date) VALUES (%s, %s, %s, %s)",
+                        (emp_no, body.dept_no, body.effective_date, CURRENT))
+            cur.execute("UPDATE dept_emp SET to_date = %s WHERE emp_no = %s AND dept_no = %s AND from_date = %s "
+                        "AND to_date = %s", (body.effective_date, emp_no, current["dept_no"], current["from_date"], CURRENT))
+            if cur.rowcount != 1:
+                raise HTTPException(409, "The current department changed a moment ago. Reload and try again.")
+            write_audit(cur, user, "update", resource, {"effective_date": body.effective_date.isoformat(),
+                                                        "from_dept": current["dept_no"], "to_dept": body.dept_no})
+    except DB_REFUSALS as exc:
+        raise _database_refusal(exc, "department") from exc
+    dashboard_cache.invalidate()
+    employee_count_cache.invalidate()   # search counts filter on the current department
+    return {"emp_no": emp_no, "dept_no": body.dept_no, "dept_name": target["dept_name"],
+            "from_date": body.effective_date, "to_date": CURRENT,
+            "previous": {"dept_no": current["dept_no"], "dept_name": current["dept_name"],
+                         "from_date": current["from_date"], "to_date": body.effective_date}}
 
 
 # ---------- Dashboard ----------

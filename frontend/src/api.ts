@@ -39,6 +39,16 @@ export interface TitleChangeStatus {
   titles: string[];        // titles that can be given (excludes the current one)
   earliest_date: string; latest_date: string;
 }
+/** GET /hr/employees/{n}/transfer: everything the transfer form needs. */
+export interface DeptMembership { dept_no: string; dept_name: string; from_date: string; to_date: string }
+export interface TransferStatus {
+  can_change: boolean; reason: string | null;
+  current: DeptMembership | null;   // the department in effect today
+  pending: DeptMembership | null;   // a transfer that starts later (at most one)
+  departments: { dept_no: string; dept_name: string }[];   // where they can go (excludes the current one)
+  earliest_date: string; latest_date: string;
+}
+export interface Transferred extends DeptMembership { emp_no: number; previous: DeptMembership }
 export interface TitleChanged extends Title {
   emp_no: number; previous: Title; salary?: { salary: number; previous: number };
 }
@@ -142,6 +152,9 @@ export const api = {
   profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
+  transferStatus: (id: string) => get<TransferStatus>(`/hr/employees/${id}/transfer`),
+  transfer: (id: string, dept_no: string, effective_date: string) =>
+    post<Transferred>(`/hr/employees/${id}/departments`, { dept_no, effective_date }),
   titleChangeStatus: (id: string) => get<TitleChangeStatus>(`/hr/employees/${id}/title-change`),
   changeTitle: (id: string, title: string, effective_date: string, salary?: number) =>
     post<TitleChanged>(`/hr/employees/${id}/titles`, salary === undefined ? { title, effective_date } : { title, effective_date, salary }),

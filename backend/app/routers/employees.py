@@ -9,7 +9,6 @@ from ..employee_counts import employee_count_cache
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
-CURRENT = "9999-01-01"
 SORT_COLUMNS = {
     "name": ("e.last_name", "e.first_name"),
     "title": ("t.title", "e.last_name", "e.first_name"),
@@ -33,7 +32,7 @@ def search_employees(
 ):
     if hired_from and hired_to and hired_from > hired_to:
         raise HTTPException(422, "Hire date start must be on or before hire date end")
-    where, params = [], {"cur": CURRENT, "limit": page_size, "offset": (page - 1) * page_size}
+    where, params = [], {"limit": page_size, "offset": (page - 1) * page_size}
     if q:
         where.append("lower(e.first_name || ' ' || e.last_name) LIKE %(pat)s")
         params["pat"] = f"%{q.lower()}%"
@@ -51,7 +50,7 @@ def search_employees(
         params["hired_to"] = hired_to
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     base = f"""FROM employees e
-      LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.to_date = %(cur)s
+      LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
       LEFT JOIN departments d ON d.dept_no = de.dept_no
       LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.from_date <= CURRENT_DATE
                         AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE {clause}"""
@@ -86,12 +85,12 @@ def get_employee(emp_no: int, user: User = Depends(current_user)):
         cur.execute("""SELECT e.emp_no, e.first_name, e.last_name, e.gender, e.hire_date, e.birth_date,
                               d.dept_no, d.dept_name, t.title
                        FROM employees e
-                       LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.to_date = %s
+                       LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
                        LEFT JOIN departments d ON d.dept_no = de.dept_no
                        LEFT JOIN titles t ON t.emp_no = e.emp_no
                                          AND t.from_date <= CURRENT_DATE
                                          AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE
-                       WHERE e.emp_no = %s""", (CURRENT, emp_no))
+                       WHERE e.emp_no = %s""", (emp_no,))
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "Employee not found")

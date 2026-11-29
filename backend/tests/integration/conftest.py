@@ -151,3 +151,19 @@ def title_restore():
             conn.execute("DELETE FROM hr.titles WHERE emp_no <= 110114")
             with conn.cursor() as cur:
                 cur.executemany("INSERT INTO hr.titles VALUES (%s, %s, %s, %s)", saved)
+
+
+@pytest.fixture
+def dept_restore():
+    """Transfers made in a test must not outlive it. Saves hr.dept_emp for the seeded employees and puts it back
+    afterwards. Yields the owner connection (autocommit) for checks and for setting up data directly."""
+    url = os.environ.get("ADMIN_DATABASE_URL")
+    if not url:
+        pytest.skip("needs ADMIN_DATABASE_URL (set by scripts/run_integration_tests.sh) to clean up after itself")
+    with psycopg.connect(url, autocommit=True) as conn:
+        saved = conn.execute("SELECT emp_no, dept_no, from_date, to_date FROM hr.dept_emp WHERE emp_no <= 110114").fetchall()
+        yield conn
+        with conn.transaction():
+            conn.execute("DELETE FROM hr.dept_emp WHERE emp_no <= 110114")
+            with conn.cursor() as cur:
+                cur.executemany("INSERT INTO hr.dept_emp VALUES (%s, %s, %s, %s)", saved)

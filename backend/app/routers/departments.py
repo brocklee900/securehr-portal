@@ -4,7 +4,6 @@ from ..auth import User, current_user
 from ..db import session
 
 router = APIRouter(prefix="/departments", tags=["departments"])
-CURRENT = "9999-01-01"
 
 
 @router.get("")
@@ -12,8 +11,8 @@ def list_departments(user: User = Depends(current_user)):
     with session(user, "list", "departments") as cur:
         cur.execute("""SELECT d.dept_no, d.dept_name, count(de.emp_no) AS headcount
                        FROM departments d
-                       LEFT JOIN dept_emp de ON de.dept_no = d.dept_no AND de.to_date = %s
-                       GROUP BY d.dept_no, d.dept_name ORDER BY d.dept_name""", (CURRENT,))
+                       LEFT JOIN dept_emp de ON de.dept_no = d.dept_no AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
+                       GROUP BY d.dept_no, d.dept_name ORDER BY d.dept_name""")
         return cur.fetchall()
 
 
@@ -39,7 +38,7 @@ def department_employees(dept_no: str, page: int = Query(1, ge=1), page_size: in
                        FROM dept_emp de JOIN employees e ON e.emp_no = de.emp_no
                        LEFT JOIN titles t ON t.emp_no = e.emp_no AND t.from_date <= CURRENT_DATE
                                          AND COALESCE(t.to_date, DATE '9999-01-01') > CURRENT_DATE
-                       WHERE de.dept_no = %s AND de.to_date = %s
+                       WHERE de.dept_no = %s AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
                        ORDER BY e.last_name, e.first_name LIMIT %s OFFSET %s""",
-                    (dept_no, CURRENT, page_size, (page - 1) * page_size))
+                    (dept_no, page_size, (page - 1) * page_size))
         return cur.fetchall()

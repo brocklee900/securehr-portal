@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { api, EmployeeRow, Salary, Title } from "../api";
 import { canSeeSalary, Role } from "../auth";
 import SalaryChange from "./SalaryChange";
+import DeptTransfer from "./DeptTransfer";
 import TitleChange from "./TitleChange";
 import { Alert, Card, Listy, Result, Space, Spin } from "antd";
 
@@ -22,7 +23,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
   const [salaries, setSalaries] = useState<Salary[] | null>(null);
   const [salaryMsg, setSalaryMsg] = useState("");
   const [notFound, setNotFound] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);   // bumped after a title change, so the salary box reloads too
+  const [refreshKey, setRefreshKey] = useState(0);   // bumped after a title change or transfer, so the salary box reloads too
 
   const loadSalaries = useCallback(() => {
     if (!canSeeSalary(role)) return;
@@ -41,7 +42,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
     loadSalaries();
   }, [loadEmployee, loadSalaries]);
 
-  const afterTitleChange = useCallback(() => {
+  const afterChange = useCallback(() => {
     loadEmployee();
     loadSalaries();
     setRefreshKey((k) => k + 1);
@@ -87,7 +88,8 @@ export default function EmployeeDetail({ role }: { role: Role }) {
           itemRender={(item) => item.content} 
       />
       </Card>
-      {role === "hr_admin" && <TitleChange key={`title-${id}`} empNo={id} onChanged={afterTitleChange} />}
+      {role === "hr_admin" && <TitleChange key={`title-${id}`} empNo={id} onChanged={afterChange} />}
+      {role === "hr_admin" && <DeptTransfer key={`dept-${id}`} empNo={id} onChanged={afterChange} />}
 
       {canSeeSalary(role) && (
         <>

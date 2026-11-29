@@ -26,13 +26,14 @@ Managers get a **My team** page for the department they currently manage (a pick
 
 HR admins also get the **Dashboard** page: current headcount, median salaries and pay ranges by department and job title, hires per year, and women's median salary compared with men's by department. Every chart has a table view. Figures count records in effect today (a pending salary change or future hire counts from its start date), are cached for a minute, and refresh at once after a hire or salary change.
 
-Only `hr_admin` can **create employees** (the *New employee* page in the top bar), **change salaries** (the *Change salary* box) and **change titles** (the *Change title* box, for promotions, optionally with a salary change from the same day; both are saved together or neither is). Those are the only writes the portal performs on HR data. Hiring is insert-only. A salary or title change adds the new row and ends the current one, and those end dates are the only values the app can ever update: nobody, including HR admins, can edit or delete employee, department, title or salary rows through the app.
+Only `hr_admin` can **create employees** (the *New employee* page in the top bar), **change salaries** (the *Change salary* box) **change titles** (the *Change title* box, for promotions, optionally with a salary change from the same day; both are saved together or neither is) and **transfer employees** between departments (the *Transfer department* box). Those are the only writes the portal performs on HR data. Hiring is insert-only. A salary change, title change or transfer adds the new row and ends the current one, and those end dates are the only values the app can ever update: nobody, including HR admins, can edit or delete employee, department, title or salary rows through the app.
 
-Salary and title change rules (each enforced by the API, and all but the LDAP one by Postgres too):
-- Never your own salary or title, and never another HR admin's (anyone in the LDAP `hr-admins` group, checked live; if LDAP can't be reached, changes are refused).
-- Takes effect today or later, at most a year ahead. Past salaries and titles are never rewritten.
+Salary, title and department change rules (each enforced by the API, and all but the LDAP one by Postgres too):
+- Never your own salary, title or department, and never another HR admin's (anyone in the LDAP `hr-admins` group, checked live; if LDAP can't be reached, changes are refused).
+- Takes effect today or later, at most a year ahead. Past salaries, titles and departments are never rewritten.
 - Titles: the same list a new hire can get; *Manager* is excluded because it needs a department-manager record. The directory shows the title in effect today, so a scheduled promotion appears from its start date.
-- At most one pending (future-dated) salary change and one pending title change per employee; a second is refused until the first takes effect.
+- At most one pending (future-dated) change of each kind per employee; a second is refused until the first takes effect.
+- Transfers: a current department manager cannot be moved (they would keep managing the old department). Everything that depends on someone's department (directory, department lists and headcounts, and which manager sees their salary) follows the department in effect today, so a scheduled transfer takes effect on its start date. Moving back to a former department is allowed.
 
 Access is enforced three times: the UI hides what a role can't use, the API checks the role on every request, and PostgreSQL row-level security enforces salary and audit-log access even if the API had a bug. Every successful read **and every refused request** is written to `app.audit_log`.
 
@@ -87,9 +88,10 @@ docker compose up -d --build backend frontend && docker compose restart nginx
 ```
 Without it, My profile loads but shows no salaries.
 
-**Already set up before title changes existed?** With automatic deploys (step 8g) the server applies the new rule itself. Otherwise apply it (safe to repeat) and rebuild:
+**Already set up before title changes or transfers existed?** With automatic deploys (step 8g) the server applies the new rule itself. Otherwise apply it (safe to repeat) and rebuild:
 ```bash
 docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/08_hr_title_change.sql
+docker compose exec -T postgres psql -U postgres -d employees -v ON_ERROR_STOP=1 < db/post/09_hr_dept_transfer.sql
 docker compose up -d --build backend frontend && docker compose restart nginx
 ```
 
@@ -153,7 +155,7 @@ Use a private window per login. Demo password for all LDAP users: `Passw0rd!`
 
 | Sign in as | Expect |
 |---|---|
-| `alice.hr` | Full directory, salaries for everyone, **New employee** and **Audit log** links in the top bar, **Change title** and **Change salary** boxes on every employee page |
+| `alice.hr` | Full directory, salaries for everyone, **New employee** and **Audit log** links in the top bar, **Change title**, **Transfer department** and **Change salary** boxes on every employee page |
 | `bob.manager` | Salary history only for Marketing (`d001`) staff; "Salary data not available" elsewhere; no Audit log link |
 | `carol.employee` | No salary section on other people's pages; **My profile** shows her own record and salary history |
 | `admin.local` | Fallback HR admin that works without LDAP (set its password in Keycloak first) |
@@ -284,13 +286,13 @@ See **[monitoring setup and incident runbook](docs/MONITORING.md)** for starting
 | Layer | Command | What it covers |
 |---|---|---|
 | Unit (104) | `cd backend && pytest -q` | Role logic, token claims, denial auditing, new-employee validation rules, salary-change rules, the LDAP lookup (against an in-memory directory), and the search-count and dashboard caches. No database needed; integration tests are skipped. |
-| Integration (372, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
+| Integration (411, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
 | Deploy script | `bash scripts/test_deploy.sh` | Real git repositories and a fake `docker`: a normal deploy, deploys not switched on, a server that cannot fast-forward, rollback after a failed health check, a detached (Jenkins-style) checkout, re-running a commit. Needs only bash and git. |
 | Monitoring | `python scripts/test_monitoring.py` | SLO rule scenarios, real Nginx log collection and rotation, and Discord payloads sent to a local mock webhook. |
 
 The integration suite checks that: tokens with a wrong audience, wrong issuer, bad signature, `alg: none` or expired are rejected; every data endpoint needs a login; search, paging and department filters return exactly the expected people (including an employee who moved departments); employees only ever get their own salary, and only through My profile; managers see only their **current** department (former managers and missing employee numbers see nothing); the audit log is HR-only, append-only, records denied requests, and audits its own reads; and, directly in Postgres without the API, row-level security holds and the app's database user cannot update or delete HR data or bypass the rules. For creating employees it checks that all four tables are filled together or not at all, that only `hr_admin` can do it (API and database each, separately), that clients cannot choose the employee number, and that the audit entry holds no personal data. For salary changes it checks that the old salary is closed and the new one added together, that only `hr_admin` can do it (API and database separately), that own and other HR admins' salaries are refused (and refused if LDAP is down), that past dates, a second pending change, and editing amounts or start dates are refused in the database itself, and that the audit entry holds no amounts. The integration tests replace LDAP with a fake directory (employee 10004 plays an HR admin).
 
-The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 372 tests. The title-change tests check a promotion and its optional raise are saved together or not at all, that a scheduled promotion only shows in the directory, search and department lists from its start date, the same people and date rules as salaries, and the rules directly in Postgres. The My profile tests check people see exactly their own record and salary history (and a scheduled raise as pending), that there is no way to ask for someone else's, that unlinked sign-ins get a clear 404, and, directly in Postgres, that an employee can read only their own salary rows and unknown roles none. The team dashboard tests check each manager sees only the department they currently manage (former managers and missing employee numbers see none), that asking for another department is refused and audited, and, directly in Postgres, that row-level security hides other departments' salaries even if that check were bypassed. The dashboard tests check every figure against values worked out by hand from the fixed dataset, that pending changes and future hires only count once they take effect, that the cache clears after a change, and, directly in Postgres, that row-level security still limits the figures if the HR-only check were bypassed.
+The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 411 tests. The transfer tests check the directory, department lists and headcounts, and manager salary access all move with a transfer today and only on the start date for a scheduled one, that managers cannot be moved, that moving back to a former department works, and the rules directly in Postgres. The title-change tests check a promotion and its optional raise are saved together or not at all, that a scheduled promotion only shows in the directory, search and department lists from its start date, the same people and date rules as salaries, and the rules directly in Postgres. The My profile tests check people see exactly their own record and salary history (and a scheduled raise as pending), that there is no way to ask for someone else's, that unlinked sign-ins get a clear 404, and, directly in Postgres, that an employee can read only their own salary rows and unknown roles none. The team dashboard tests check each manager sees only the department they currently manage (former managers and missing employee numbers see none), that asking for another department is refused and audited, and, directly in Postgres, that row-level security hides other departments' salaries even if that check were bypassed. The dashboard tests check every figure against values worked out by hand from the fixed dataset, that pending changes and future hires only count once they take effect, that the cache clears after a change, and, directly in Postgres, that row-level security still limits the figures if the HR-only check were bypassed.
 
 ---
 

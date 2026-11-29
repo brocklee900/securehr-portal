@@ -44,6 +44,7 @@ psqlx < db/post/04_hr_write_access.sql
 psqlx < db/post/05_hr_salary_adjust.sql
 psqlx < db/post/07_self_service.sql
 psqlx < db/post/08_hr_title_change.sql
+psqlx < db/post/09_hr_dept_transfer.sql
 
 echo ">> building test image"
 docker build -q -t "$IMG" -f backend/Dockerfile.test backend
