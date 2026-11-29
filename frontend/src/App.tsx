@@ -42,7 +42,7 @@ export default function App() {
     <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 960, margin: "0 auto", padding: 16 }}>
       <header style={{ display: "flex", flexWrap: "wrap", rowGap: 4, columnGap: 16, alignItems: "center", borderBottom: "1px solid #010101", paddingBottom: 8 }}>
         
-        <strong><span style={{fontSize: "36px", color: "#000"}}>SecureHR</span></strong>
+        <strong><span style={{fontSize: "36px", color: "#1677ff"}}>SecureHR</span></strong>
           <Breadcrumb 
             items={breadItems}
           />
