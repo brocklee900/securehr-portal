@@ -25,8 +25,8 @@ def session(user: User, action: str, resource: str, detail: dict | None = None, 
     number): the caller then calls write_audit() itself, inside the same transaction."""
     with pool.connection() as conn:  # commits on success, rolls back on error
         with conn.cursor() as cur:
-            cur.execute("SELECT set_config('app.role', %s, true), set_config('app.emp_no', %s, true)",
-                        (user.role, str(user.emp_no or "")))
+            cur.execute("SELECT set_config('app.role', %s, true), set_config('app.emp_no', %s, true), "
+                        "set_config('app.username', %s, true)", (user.role, str(user.emp_no or ""), user.username))
             cur.execute("SET LOCAL search_path TO hr, public")
             if audit:
                 write_audit(cur, user, action, resource, detail)

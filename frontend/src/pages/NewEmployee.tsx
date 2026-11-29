@@ -57,6 +57,12 @@ function Field({ id, label, error, hint, children }: { id: string; label: string
   );
 }
 
+/** A random Idempotency-Key (randomUUID needs HTTPS or localhost; fall back to random bytes elsewhere). */
+function newHireKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export default function NewEmployee() {
   const navigate = useNavigate();
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -64,6 +70,8 @@ export default function NewEmployee() {
   const [banner, setBanner] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<CreatedEmployee | null>(null);
+  // One key per new hire, kept across retries and double clicks so the API hires once; a new one for "Add another".
+  const [hireKey, setHireKey] = useState(newHireKey);
   const [depts, setDepts] = useState<Department[]>([]);
   const [titles, setTitles] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -92,7 +100,7 @@ export default function NewEmployee() {
         first_name: form.first_name.trim(), last_name: form.last_name.trim(), gender: form.gender as "M" | "F",
         birth_date: form.birth_date, hire_date: form.hire_date, dept_no: form.dept_no, title: form.title,
         salary: Number(form.salary),
-      }));
+      }, hireKey));
     } catch (e) {
       if (e instanceof ApiError) {
         const known: Errors = {};
@@ -123,7 +131,7 @@ export default function NewEmployee() {
         </span>}
         extra={[
           <Button key="view" type="primary" onClick={() => navigate(`/employees/${created.emp_no}`)}>View employee</Button>,
-          <Button key="again" onClick={() => { setCreated(null); setForm(emptyForm()); setErrors({}); setBanner(""); }}>
+          <Button key="again" onClick={() => { setCreated(null); setForm(emptyForm()); setErrors({}); setBanner(""); setHireKey(newHireKey()); }}>
             Add another
           </Button>,
         ]}

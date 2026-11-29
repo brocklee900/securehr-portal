@@ -77,6 +77,8 @@ def hire_cleanup():
         yield conn
         for table in ("salaries", "titles", "dept_emp", "employees"):   # children first (foreign keys)
             conn.execute(f"DELETE FROM hr.{table} WHERE emp_no > %s", (top,))
+        if conn.execute("SELECT to_regclass('app.idempotency_keys')").fetchone()[0]:
+            conn.execute("DELETE FROM app.idempotency_keys WHERE emp_no > %s", (top,))
 
 
 @pytest.fixture

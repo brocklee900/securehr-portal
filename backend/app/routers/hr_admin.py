@@ -4,8 +4,11 @@ independently refuses the same writes for any other role (db/post/04_hr_write_ac
 from datetime import date, timedelta
 from typing import Literal
 
+import hashlib
+import json
+
 import psycopg.errors
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from ..auth import User, require_role
@@ -86,11 +89,49 @@ def hire_titles() -> list[str]:
     return list(HIRE_TITLES)
 
 
+HIRE_ENDPOINT = "POST /hr/employees"
+IDEMPOTENCY_KEY = r"^[A-Za-z0-9_-]{8,100}$"
+
+
+def _request_hash(body: NewEmployee) -> str:
+    return hashlib.sha256(json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+
+
+def _replay(user: User, key: str, request_hash: str, body: NewEmployee, response: Response) -> dict | None:
+    """The result of an earlier hire with this key (rebuilt from the request, which must be the same), or None if the
+    key is new. The same key with different details is refused."""
+    with session(user, "read", "hr/idempotency", audit=False) as cur:
+        cur.execute("SELECT request_hash, emp_no FROM app.idempotency_keys WHERE username = %s AND endpoint = %s "
+                    "AND key = %s", (user.username, HIRE_ENDPOINT, key))
+        row = cur.fetchone()
+        if row is None:
+            return None
+        if row["request_hash"] != request_hash:
+            raise HTTPException(422, "This Idempotency-Key was already used for a different new employee. Use a "
+                                     "new key for a new hire.")
+        cur.execute("SELECT dept_name FROM departments WHERE dept_no = %s", (body.dept_no,))
+        dept = cur.fetchone()
+        write_audit(cur, user, "replay", f"employees/{row['emp_no']}", {"idempotency_key": key})
+    response.headers["Idempotent-Replayed"] = "true"
+    return {"emp_no": row["emp_no"], **body.model_dump(), "dept_name": dept["dept_name"] if dept else None}
+
+
 @router.post("/employees", status_code=201)
-def create_employee(body: NewEmployee, user: User = Depends(ONLY_HR)):
+def create_employee(body: NewEmployee, response: Response, user: User = Depends(ONLY_HR),
+                    idempotency_key: str | None = Header(None, pattern=IDEMPOTENCY_KEY,
+                                                         description="Repeat a request with the same key and the "
+                                                                     "employee is created only once")):
     """Create an employee: one row in each of employees, dept_emp, titles and salaries, all in one transaction
     (everything is saved or nothing is). Start dates all equal the hire date and end dates use the dataset's
-    "current" marker, which is how every existing employee's current department, title and salary are stored."""
+    "current" marker, which is how every existing employee's current department, title and salary are stored.
+
+    With an Idempotency-Key header, a repeat of the same request (double click, retry) returns the first result
+    instead of hiring again (db/post/11_idempotency.sql). The portal always sends one."""
+    request_hash = _request_hash(body) if idempotency_key else ""
+    if idempotency_key:
+        earlier = _replay(user, idempotency_key, request_hash, body, response)
+        if earlier is not None:
+            return earlier
     try:
         with session(user, "create", "employees", audit=False) as cur:
             cur.execute("SELECT dept_name FROM departments WHERE dept_no = %s", (body.dept_no,))
@@ -112,7 +153,17 @@ def create_employee(body: NewEmployee, user: User = Depends(ONLY_HR)):
             # The log records who created whom and where, but not personal data (names, birth date, salary).
             write_audit(cur, user, "create", f"employees/{emp_no}",
                         {"dept_no": body.dept_no, "title": body.title})
+            if idempotency_key:
+                # Last, so a simultaneous request with the same key waits here for this one to commit, then fails.
+                cur.execute("INSERT INTO app.idempotency_keys (username, endpoint, key, request_hash, emp_no) "
+                            "VALUES (%s, %s, %s, %s, %s)",
+                            (user.username, HIRE_ENDPOINT, idempotency_key, request_hash, emp_no))
     except psycopg.errors.UniqueViolation as exc:
+        if idempotency_key and exc.diag.constraint_name == "idempotency_keys_pkey":
+            # Lost a race with an identical request: this hire was rolled back; answer with the one that committed.
+            earlier = _replay(user, idempotency_key, request_hash, body, response)
+            if earlier is not None:
+                return earlier
         raise HTTPException(409, "Employee number already in use: the numbering sequence is behind the data. "
                                  "Re-run db/post/04_hr_write_access.sql.") from exc
     employee_count_cache.invalidate()

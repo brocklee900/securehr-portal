@@ -108,11 +108,11 @@ async function get<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+async function post<T>(path: string, body: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
   await keycloak.updateToken(30);
   const res = await fetch(`/api${path}`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${keycloak.token}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${keycloak.token}`, "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
   if (res.ok) return res.json() as Promise<T>;
@@ -156,7 +156,9 @@ export const api = {
     get<Page<AuditRow>>(`/audit?page=${page}&page_size=50${username ? `&username=${encodeURIComponent(username)}` : ""}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
   departments: () => get<Department[]>("/departments"),
   hireTitles: () => get<string[]>("/hr/titles"),
-  createEmployee: (employee: NewEmployee) => post<CreatedEmployee>("/hr/employees", employee),
+  /** The same idempotencyKey for retries of one hire: the API creates the employee only once. */
+  createEmployee: (employee: NewEmployee, idempotencyKey: string) =>
+    post<CreatedEmployee>("/hr/employees", employee, { "Idempotency-Key": idempotencyKey }),
   dashboard: () => get<Dashboard>("/hr/dashboard"),
   profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
