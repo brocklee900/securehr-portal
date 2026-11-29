@@ -28,6 +28,8 @@ def search_employees(
     page_size: int = Query(25, ge=1, le=100),
     sort_by: Literal["name", "title", "department", "hire_date"] = "name",
     sort_dir: Literal["asc", "desc"] = "asc",
+    include_former: bool = Query(False, description="Also list people not in a department today (former employees, "
+                                                     "and new hires before their start date)"),
     user: User = Depends(current_user),
 ):
     if hired_from and hired_to and hired_from > hired_to:
@@ -48,6 +50,8 @@ def search_employees(
     if hired_to:
         where.append("e.hire_date <= %(hired_to)s")
         params["hired_to"] = hired_to
+    if not include_former:
+        where.append("de.emp_no IS NOT NULL")   # in a department today (the join below only matches current rows)
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     base = f"""FROM employees e
       LEFT JOIN dept_emp de ON de.emp_no = e.emp_no AND de.from_date <= CURRENT_DATE AND de.to_date > CURRENT_DATE
@@ -59,14 +63,15 @@ def search_employees(
     order += ", e.emp_no ASC"
     # Count only depends on filters and visibility, never the page size or sort order.
     count_key = (user, q.lower() if q else None, dept_no or None, title.lower() if title else None,
-                 hired_from, hired_to)
+                 hired_from, hired_to, include_former)
     cached_total, generation = employee_count_cache.get(count_key)
     total = cached_total
     with session(user, "search", "employees", {"q": q, "dept_no": dept_no, "page": page,
                                                "title": title,
                                                "hired_from": hired_from.isoformat() if hired_from else None,
                                                "hired_to": hired_to.isoformat() if hired_to else None,
-                                               "sort_by": sort_by, "sort_dir": sort_dir}) as cur:
+                                               "sort_by": sort_by, "sort_dir": sort_dir,
+                                               "include_former": include_former}) as cur:
         cur.execute(f"SELECT e.emp_no, e.first_name, e.last_name, e.hire_date, d.dept_no, d.dept_name, t.title "
                     f"{base} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s", params)
         items = cur.fetchall()

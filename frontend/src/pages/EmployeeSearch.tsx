@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, Department, EmployeeRow, EmployeeSortColumn, SortDirection } from "../api";
-import { Alert, DatePicker, Flex, Form, Input, Select, Table, TableProps, Typography } from "antd";
+import { Alert, Checkbox, DatePicker, Flex, Form, Input, Select, Table, TableProps, Typography } from "antd";
 import { fromDay, toDay } from "../dates";
 
 
@@ -14,6 +14,7 @@ export default function EmployeeSearch() {
   const [searchText, setSearchText] = useState({ q: "", title: "" });
   const [hiredFrom, setHiredFrom] = useState("");
   const [hiredTo, setHiredTo] = useState("");
+  const [includeFormer, setIncludeFormer] = useState(false);
   const [page, setPage] = useState(1);
   const [depts, setDepts] = useState<Department[]>([]);
   const [rows, setRows] = useState<EmployeeRow[]>([]);
@@ -48,12 +49,12 @@ export default function EmployeeSearch() {
     let active = true;
     setLoading(true);
     api.searchEmployees({ q: searchText.q.length >= 2 ? searchText.q : "", dept, title: searchText.title,
-      hiredFrom, hiredTo, page, sortBy: sort.column, sortDir: sort.direction })
+      hiredFrom, hiredTo, includeFormer, page, sortBy: sort.column, sortDir: sort.direction })
       .then((r) => { if (active) { setRows(r.items); setTotal(r.total); setError(""); } })
       .catch((e) => { if (active) setError(String(e)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [searchText, dept, hiredFrom, hiredTo, page, sort, invalidDateRange]);
+  }, [searchText, dept, hiredFrom, hiredTo, includeFormer, page, sort, invalidDateRange]);
 
   const sortOrderFor = (col: EmployeeSortColumn) =>
     sort.column === col ? (sort.direction === "asc" ? "ascend" : "descend") : null;
@@ -141,6 +142,11 @@ export default function EmployeeSearch() {
               disabledDate={(d) => Boolean(hiredFrom) && d.format("YYYY-MM-DD") < hiredFrom}
               aria-invalid={invalidDateRange} aria-describedby="hire-date-help"
               onChange={(d) => { setHiredTo(fromDay(d)); setPage(1); }} />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0 }}>
+            <Checkbox checked={includeFormer} onChange={(e) => { setIncludeFormer(e.target.checked); setPage(1); }}>
+              Include former employees
+            </Checkbox>
           </Form.Item>
         </Flex>
       </Form>

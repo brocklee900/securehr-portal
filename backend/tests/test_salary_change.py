@@ -111,3 +111,16 @@ def test_lookup_fails_closed_on_a_wrong_password(directory, monkeypatch):
     conn.password = "wrong"
     with pytest.raises(hr_lookup.HrLookupUnavailable):
         hr_lookup.is_hr_admin(10004, connect=lambda: conn)
+
+
+def test_ldap_uids_lists_the_accounts_for_an_employee_number(directory):
+    assert hr_lookup.ldap_uids(10004, connect=directory) == ["alice.hr"]
+    assert hr_lookup.ldap_uids(10003, connect=directory) == ["dup.hr", "dup.plain"]
+    assert hr_lookup.ldap_uids(10001, connect=directory) == []
+
+
+def test_ldap_uids_fails_closed_too():
+    def unreachable():
+        raise LDAPSocketOpenError("no route")
+    with pytest.raises(hr_lookup.HrLookupUnavailable):
+        hr_lookup.ldap_uids(10004, connect=unreachable)

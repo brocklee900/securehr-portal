@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router-dom";
+import { api, ApiError } from "./api";
 import { currentRole, keycloak } from "./auth";
 import Audit from "./pages/Audit";
 import Dashboard from "./pages/Dashboard";
@@ -14,6 +16,16 @@ const notAuthorized = <Result status="403" title="Not authorized" subTitle="Your
 
 export default function App() {
   const role = currentRole();
+  // People whose employment has ended can still sign in to Keycloak until IT disables their account, but the API
+  // refuses them; show one clear page instead of every page failing.
+  const [closed, setClosed] = useState("");
+  useEffect(() => {
+    api.me().catch((e) => { if (e instanceof ApiError && e.status === 403) setClosed(e.message); });
+  }, []);
+  if (closed) {
+    return <Result status="403" title="Access closed" subTitle={closed}
+      extra={<Button onClick={() => keycloak.logout({ redirectUri: window.location.origin })}>Sign out</Button>} />;
+  }
   
   // Router links (not href) so moving between pages does not reload the app and re-run the login.
   // HR-only pages are listed for HR admins only, as before the UI update.

@@ -55,6 +55,23 @@ def _audit_denied(request: Request, user: User, reason: str, required: tuple[str
         log.warning("could not write audit entry for a denied request", exc_info=True)
 
 
+def _has_left(user: User) -> bool:
+    """True when this person's departure date (hr.separations) is today or earlier. Asked through app.has_left(), which
+    answers for one employee number without letting the caller read hr.separations."""
+    import psycopg.errors
+
+    from .db import session  # imported here because db.py imports this module
+
+    try:
+        with session(user, "read", "auth/employment", audit=False) as cur:
+            cur.execute("SELECT app.has_left(%s) AS gone", (user.emp_no,))
+            return bool(cur.fetchone()["gone"])
+    except psycopg.errors.UndefinedFunction:
+        # db/post/10_hr_offboarding.sql not applied yet (mid-upgrade): nobody can have been offboarded, so let them in
+        log.warning("app.has_left() is missing: apply db/post/10_hr_offboarding.sql")
+        return False
+
+
 def current_user(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> User:
     if creds is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing bearer token",
@@ -65,11 +82,16 @@ def current_user(request: Request, creds: HTTPAuthorizationCredentials | None = 
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Invalid token: {exc.__class__.__name__}",
                             headers={"WWW-Authenticate": "Bearer"}) from exc
     try:
-        return user_from_claims(claims)
+        user = user_from_claims(claims)
     except HTTPException:
         sub = claims["sub"]
         _audit_denied(request, User(sub, claims.get("preferred_username", sub), "none", None), "no portal role")
         raise
+    # Offboarded people keep their directory account until IT disables it; the portal closes on the leaving date.
+    if user.emp_no is not None and _has_left(user):
+        _audit_denied(request, user, "employment ended")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your employment has ended, so your access to the portal is closed.")
+    return user
 
 
 def require_role(*allowed: str):

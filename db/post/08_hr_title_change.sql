@@ -69,7 +69,8 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM hr.titles
-                 WHERE emp_no = NEW.emp_no AND from_date = NEW.to_date AND to_date = '9999-01-01') THEN
+                 WHERE emp_no = NEW.emp_no AND from_date = NEW.to_date AND to_date = '9999-01-01')
+     AND NOT app.is_departure(NEW.emp_no, NEW.to_date) THEN   -- offboarding: see 05 and 10
     RAISE EXCEPTION 'Add the new title (starting %) before closing the current one', NEW.to_date
       USING ERRCODE = 'check_violation';
   END IF;

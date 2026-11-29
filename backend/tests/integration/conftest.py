@@ -115,7 +115,13 @@ def fake_ldap(monkeypatch):
             raise HrLookupUnavailable("test: LDAP down")
         return emp_no in state.members
 
+    def ldap_uids(emp_no):
+        if state.down:
+            raise HrLookupUnavailable("test: LDAP down")
+        return [f"user{emp_no}"]
+
     monkeypatch.setattr(hr_admin, "is_hr_admin", is_hr_admin)
+    monkeypatch.setattr(hr_admin, "ldap_uids", ldap_uids)
     return state
 
 
@@ -167,3 +173,11 @@ def dept_restore():
             conn.execute("DELETE FROM hr.dept_emp WHERE emp_no <= 110114")
             with conn.cursor() as cur:
                 cur.executemany("INSERT INTO hr.dept_emp VALUES (%s, %s, %s, %s)", saved)
+
+
+@pytest.fixture
+def offboarding_restore(salary_restore, title_restore, dept_restore):
+    """Offboarding ends salaries, titles and departments (restored by those fixtures) and records a departure, which
+    this removes afterwards. Yields the owner connection."""
+    yield dept_restore
+    dept_restore.execute("DELETE FROM hr.separations WHERE emp_no <= 110114")

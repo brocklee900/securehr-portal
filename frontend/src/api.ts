@@ -7,7 +7,7 @@ export interface EmployeeRow {
 export type EmployeeSortColumn = "name" | "title" | "department" | "hire_date";
 export type SortDirection = "asc" | "desc";
 export interface EmployeeSearchParams {
-  q: string; dept: string; title: string; hiredFrom: string; hiredTo: string;
+  q: string; dept: string; title: string; hiredFrom: string; hiredTo: string; includeFormer?: boolean;
   page: number; sortBy: EmployeeSortColumn; sortDir: SortDirection;
 }
 export interface Page<T> { items: T[]; total: number; page: number; page_size: number }
@@ -38,6 +38,14 @@ export interface TitleChangeStatus {
   pending: Title | null;   // a change that starts later (at most one)
   titles: string[];        // titles that can be given (excludes the current one)
   earliest_date: string; latest_date: string;
+}
+/** GET /hr/employees/{n}/offboarding: a recorded departure (with the IT checklist), or whether one can be recorded. */
+export interface OffboardingStatus {
+  can_offboard: boolean; reason: string | null;
+  departure: { leave_date: string; reason: string; recorded_by: string; recorded_at: string } | null;
+  checklist: string[] | null;
+  reasons: Record<string, string>;   // reason key -> label
+  earliest_date?: string; latest_date?: string;
 }
 /** GET /hr/employees/{n}/transfer: everything the transfer form needs. */
 export interface DeptMembership { dept_no: string; dept_name: string; from_date: string; to_date: string }
@@ -131,13 +139,14 @@ async function apiError(res: Response): Promise<ApiError> {
 }
 
 export const api = {
-  searchEmployees: ({ q, dept, title, hiredFrom, hiredTo, page, sortBy, sortDir }: EmployeeSearchParams) => {
+  searchEmployees: ({ q, dept, title, hiredFrom, hiredTo, includeFormer, page, sortBy, sortDir }: EmployeeSearchParams) => {
     const params = new URLSearchParams({ page: String(page), page_size: "25", sort_by: sortBy, sort_dir: sortDir });
     if (q) params.set("q", q);
     if (dept) params.set("dept_no", dept);
     if (title) params.set("title", title);
     if (hiredFrom) params.set("hired_from", hiredFrom);
     if (hiredTo) params.set("hired_to", hiredTo);
+    if (includeFormer) params.set("include_former", "true");
     return get<Page<EmployeeRow>>(`/employees?${params}`);
   },
   employee: (id: string) => get<EmployeeRow & { gender?: string; birth_date?: string }>(`/employees/${id}`),
@@ -152,6 +161,11 @@ export const api = {
   profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
+  me: () => get<{ username: string; role: string; emp_no: number | null }>("/me"),
+  offboardingStatus: (id: string) => get<OffboardingStatus>(`/hr/employees/${id}/offboarding`),
+  offboard: (id: string, leave_date: string, reason: string) =>
+    post<{ emp_no: number; leave_date: string; reason: string; ended: string[]; checklist: string[] }>(
+      `/hr/employees/${id}/offboarding`, { leave_date, reason }),
   transferStatus: (id: string) => get<TransferStatus>(`/hr/employees/${id}/transfer`),
   transfer: (id: string, dept_no: string, effective_date: string) =>
     post<Transferred>(`/hr/employees/${id}/departments`, { dept_no, effective_date }),

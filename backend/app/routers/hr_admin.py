@@ -1,4 +1,4 @@
-"""HR-admin-only operations: hiring, salary and title changes, department transfers, and the HR dashboard. Every route here needs the hr_admin role. The router itself
+"""HR-admin-only operations: hiring, salary and title changes, department transfers, offboarding, and the HR dashboard. Every route here needs the hr_admin role. The router itself
 carries that requirement, so a route added later is protected by default, and Postgres row-level security
 independently refuses the same writes for any other role (db/post/04_hr_write_access.sql, 05_hr_salary_adjust.sql)."""
 from datetime import date, timedelta
@@ -12,7 +12,7 @@ from ..auth import User, require_role
 from ..dashboard import DASHBOARD_SQL, dashboard_cache
 from ..db import session, write_audit
 from ..employee_counts import employee_count_cache
-from ..hr_lookup import HrLookupUnavailable, is_hr_admin
+from ..hr_lookup import HrLookupUnavailable, is_hr_admin, ldap_uids
 
 CURRENT = "9999-01-01"   # "still current" marker used throughout the dataset
 
@@ -491,6 +491,136 @@ def transfer(emp_no: int, body: Transfer, user: User = Depends(ONLY_HR)):
             "from_date": body.effective_date, "to_date": CURRENT,
             "previous": {"dept_no": current["dept_no"], "dept_name": current["dept_name"],
                          "from_date": current["from_date"], "to_date": body.effective_date}}
+
+
+# ---------- Offboarding ----------
+# Ends the current department, title and salary on the leaving date and records the departure, in one transaction
+# (db/post/10_hr_offboarding.sql). Same people rules as the other changes; refused for current department managers
+# and while any change is pending. From the leaving date the API refuses the person's sign-ins; their directory
+# account, which also opens Gitea and Jenkins, is IT's to disable (the checklist below).
+
+LEAVE_REASONS = {"resignation": "Resignation", "retirement": "Retirement", "end_of_contract": "End of contract",
+                 "dismissal": "Dismissal", "other": "Other"}
+
+
+class Offboarding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    leave_date: date   # the first day they are no longer employed
+    reason: Literal["resignation", "retirement", "end_of_contract", "dismissal", "other"]
+
+    @field_validator("leave_date")
+    @classmethod
+    def _today_to_a_year_ahead(cls, value: date) -> date:
+        return _effective_today_to_a_year_ahead(value)
+
+
+def _it_checklist(emp_no: int) -> list[str]:
+    try:
+        accounts = ", ".join(ldap_uids(emp_no)) or None
+    except HrLookupUnavailable:
+        accounts = None
+    who = f"the directory account {accounts}" if accounts else f"the directory account with employee number {emp_no}"
+    return [
+        f"Disable {who} in LDAP and remove it from every group (hr-admins, managers, employees).",
+        "In Keycloak (securehr realm), sign the user out of all sessions.",
+        "In Gitea, revoke the user's access tokens and remove any repository access.",
+        "Portal access closes automatically on the leaving date; check nothing else still uses the account.",
+    ]
+
+
+def _open_rows(cur, emp_no: int, lock: bool = False) -> dict:
+    """The open ('9999-01-01') department, title and salary rows (any may be None)."""
+    suffix = " FOR UPDATE" if lock else ""
+    cur.execute("SELECT dept_no, from_date FROM dept_emp WHERE emp_no = %s AND to_date = %s" + suffix, (emp_no, CURRENT))
+    dept = cur.fetchone()
+    cur.execute("SELECT title, from_date FROM titles WHERE emp_no = %s AND to_date = %s" + suffix, (emp_no, CURRENT))
+    title = cur.fetchone()
+    cur.execute("SELECT salary, from_date FROM salaries WHERE emp_no = %s AND to_date = %s" + suffix, (emp_no, CURRENT))
+    salary = cur.fetchone()
+    return {"department": dept, "title": title, "salary": salary}
+
+
+def _offboarding_problem(cur, emp_no: int, rows: dict) -> str | None:
+    """Why this employee cannot be offboarded right now (beyond the people rules), or None."""
+    if rows["department"] is None:
+        return "This employee is not in a department, so there is nothing to end (they may already have left)."
+    manages = _managed_now_or_later(cur, emp_no)
+    if manages:
+        return (f"This employee manages {', '.join(manages)}. Change that department's manager before offboarding "
+                "them.")
+    pending = [(kind, r["from_date"]) for kind, r in rows.items() if r and r["from_date"] > date.today()]
+    if pending:
+        kind, start = pending[0]
+        return (f"This employee has a {kind} change scheduled from {start}. Offboarding is refused while changes "
+                "are pending.")
+    return None
+
+
+def _separation(cur, emp_no: int):
+    cur.execute("SELECT leave_date, reason, recorded_by, recorded_at FROM separations WHERE emp_no = %s", (emp_no,))
+    return cur.fetchone()
+
+
+@router.get("/employees/{emp_no}/offboarding")
+def offboarding_status(emp_no: int, user: User = Depends(ONLY_HR)):
+    """What the offboarding box needs: a recorded departure (with the IT checklist), or whether one can be recorded."""
+    with session(user, "read", f"hr/employees/{emp_no}/offboarding") as cur:
+        if not _employee_exists(cur, emp_no):
+            raise HTTPException(404, "Employee not found")
+        departure = _separation(cur, emp_no)
+        rows = _open_rows(cur, emp_no)
+        problem = None if departure else _offboarding_problem(cur, emp_no, rows)
+    if departure:
+        return {"can_offboard": False, "reason": None, "departure": departure, "checklist": _it_checklist(emp_no),
+                "reasons": LEAVE_REASONS}
+    blocked = _who_blocks(user, emp_no, "employment")
+    reason = _block_message(blocked, "employment") if blocked else problem
+    starts = [r["from_date"] for r in rows.values() if r]
+    earliest = max([date.today()] + [d + timedelta(days=1) for d in starts])
+    return {"can_offboard": reason is None, "reason": reason, "departure": None, "checklist": None,
+            "reasons": LEAVE_REASONS, "earliest_date": earliest,
+            "latest_date": date.today() + timedelta(days=MAX_DAYS_AHEAD)}
+
+
+@router.post("/employees/{emp_no}/offboarding", status_code=201)
+def offboard(emp_no: int, body: Offboarding, user: User = Depends(ONLY_HR)):
+    resource = f"employees/{emp_no}/offboarding"
+    blocked = _who_blocks(user, emp_no, "employment")
+    if blocked:
+        raise _refuse(user, resource, blocked, "employment")
+    try:
+        with session(user, "offboard", resource, audit=False) as cur:
+            if not _employee_exists(cur, emp_no):
+                raise HTTPException(404, "Employee not found")
+            if _separation(cur, emp_no):
+                raise HTTPException(409, "This employee's departure is already recorded.")
+            rows = _open_rows(cur, emp_no, lock=True)
+            problem = _offboarding_problem(cur, emp_no, rows)
+            if problem:
+                raise HTTPException(409, problem)
+            for kind, row in rows.items():
+                if row and body.leave_date <= row["from_date"]:
+                    raise _field_error("leave_date", f"must be after {row['from_date']}, when the current {kind} "
+                                                     "started")
+            cur.execute("INSERT INTO separations (emp_no, leave_date, reason, recorded_by) VALUES (%s, %s, %s, %s)",
+                        (emp_no, body.leave_date, body.reason, user.username))
+            ended = []
+            for table, kind in (("dept_emp", "department"), ("titles", "title"), ("salaries", "salary")):
+                if rows[kind]:
+                    cur.execute(f"UPDATE {table} SET to_date = %s WHERE emp_no = %s AND to_date = %s",
+                                (body.leave_date, emp_no, CURRENT))
+                    if cur.rowcount != 1:
+                        raise HTTPException(409, "The record changed a moment ago. Reload and try again.")
+                    ended.append(kind)
+            write_audit(cur, user, "offboard", resource, {"leave_date": body.leave_date.isoformat(),
+                                                          "reason": body.reason, "ended": ended})
+    except DB_REFUSALS as exc:
+        raise _database_refusal(exc, "employment") from exc
+    dashboard_cache.invalidate()
+    employee_count_cache.invalidate()
+    return {"emp_no": emp_no, "leave_date": body.leave_date, "reason": body.reason, "ended": ended,
+            "checklist": _it_checklist(emp_no)}
 
 
 # ---------- Dashboard ----------

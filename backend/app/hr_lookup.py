@@ -40,3 +40,17 @@ def is_hr_admin(emp_no: int, connect=_connect) -> bool:
         raise
     except LDAPException as exc:
         raise HrLookupUnavailable(exc.__class__.__name__) from exc
+
+
+def ldap_uids(emp_no: int, connect=_connect) -> list[str]:
+    """The LDAP user names (uid) of people with this employeeNumber, for the offboarding checklist.
+    Raises HrLookupUnavailable like is_hr_admin."""
+    try:
+        with connect() as conn:
+            conn.search(settings.ldap_people_dn, f"(employeeNumber={escape_filter_chars(str(int(emp_no)))})",
+                        search_scope=SUBTREE, attributes=["uid"])
+            return sorted(str(entry.uid) for entry in conn.entries if entry.uid)
+    except HrLookupUnavailable:
+        raise
+    except LDAPException as exc:
+        raise HrLookupUnavailable(exc.__class__.__name__) from exc

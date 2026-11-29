@@ -38,6 +38,17 @@ CREATE POLICY salaries_close_hr ON hr.salaries FOR UPDATE TO portal_app
   USING (app.current_role() = 'hr_admin' AND to_date = '9999-01-01')
   WITH CHECK (app.current_role() = 'hr_admin');
 
+-- Offboarding (db/post/10_hr_offboarding.sql) ends the current salary, title and department without a replacement.
+-- The guards below (and in 08 and 09) allow that only when a departure is recorded for that employee on that date.
+-- Defined here, before any guard uses it; it returns false until 10 has created hr.separations.
+CREATE OR REPLACE FUNCTION app.is_departure(p_emp int, p_date date) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF to_regclass('hr.separations') IS NULL THEN
+    RETURN false;
+  END IF;
+  RETURN EXISTS (SELECT 1 FROM hr.separations WHERE emp_no = p_emp AND leave_date = p_date);
+END $$;
+
 -- Rules for the app's own writes. Other database users (the migration, an administrator) are not affected.
 -- Requests without hr_admin are left alone here: row-level security refuses them with "permission denied".
 CREATE OR REPLACE FUNCTION app.salaries_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -78,7 +89,8 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM hr.salaries
-                 WHERE emp_no = NEW.emp_no AND from_date = NEW.to_date AND to_date = '9999-01-01') THEN
+                 WHERE emp_no = NEW.emp_no AND from_date = NEW.to_date AND to_date = '9999-01-01')
+     AND NOT app.is_departure(NEW.emp_no, NEW.to_date) THEN
     RAISE EXCEPTION 'Add the new salary (starting %) before closing the current one', NEW.to_date
       USING ERRCODE = 'check_violation';
   END IF;

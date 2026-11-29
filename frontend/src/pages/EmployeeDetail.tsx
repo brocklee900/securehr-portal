@@ -4,8 +4,9 @@ import { api, EmployeeRow, Salary, Title } from "../api";
 import { canSeeSalary, Role } from "../auth";
 import SalaryChange from "./SalaryChange";
 import DeptTransfer from "./DeptTransfer";
+import Offboarding from "./Offboarding";
 import TitleChange from "./TitleChange";
-import { Alert, Card, Listy, Result, Space, Spin } from "antd";
+import { Alert, Card, Listy, Result, Space, Spin, Tag } from "antd";
 
 const CURRENT = "9999-01-01";
 
@@ -74,7 +75,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
     <section>
        <Space orientation="vertical" size="medium" style={{ display: 'flex' }}>
       <h2>{emp.first_name} {emp.last_name} <small>#{emp.emp_no}</small></h2>
-      <p>{emp.title} — {emp.dept_name} · hired {emp.hire_date}</p>
+      <p>{emp.title ?? "No current title"} — {emp.dept_name ?? "no department"} · hired {emp.hire_date}{!emp.dept_no && <> <Tag>Not in a department today</Tag></>}</p>
       {/* <h3>Title history</h3> */}
       {/* v<Divider titlePlacement="start">Title history</Divider> */}
       {/* <ul>{titles.map((t, i) => (
@@ -109,6 +110,7 @@ export default function EmployeeDetail({ role }: { role: Role }) {
             </Card>
             
           {role === "hr_admin" && <SalaryChange key={`salary-${id}`} empNo={id} onChanged={loadSalaries} refreshKey={refreshKey} />}
+          {role === "hr_admin" && <Offboarding key={`offboarding-${id}`} empNo={id} onChanged={afterChange} />}
         </>
       )}
       </Space>
