@@ -31,6 +31,19 @@ export interface SalaryChangeStatus {
   earliest_date: string; latest_date: string;
 }
 export interface SalaryChanged extends Salary { emp_no: number; previous: Salary }
+/** GET /hr/dashboard. "Current" means in effect today. Medians and quartiles are null when there is no salary data. */
+export interface DashboardDept {
+  dept_no: string; dept_name: string; headcount: number;
+  median_salary: number | null; p25: number | null; p75: number | null;
+  female: number; male: number; female_median: number | null; male_median: number | null;
+}
+export interface DashboardTitle { title: string; headcount: number; median_salary: number | null; p25: number | null; p75: number | null }
+export interface Dashboard {
+  as_of: string; headcount: number; departments: number;
+  salary: { count: number; median: number | null; p25: number | null; p75: number | null; mean: number | null };
+  gender: { female: number; male: number; female_median: number | null; male_median: number | null };
+  by_department: DashboardDept[]; by_title: DashboardTitle[]; hires_by_year: { year: number; hires: number }[];
+}
 
 /** A failed request. `fieldErrors` maps a form field to the API's message when the API says which field was wrong. */
 export class ApiError extends Error {
@@ -94,6 +107,7 @@ export const api = {
   departments: () => get<Department[]>("/departments"),
   hireTitles: () => get<string[]>("/hr/titles"),
   createEmployee: (employee: NewEmployee) => post<CreatedEmployee>("/hr/employees", employee),
+  dashboard: () => get<Dashboard>("/hr/dashboard"),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),
   changeSalary: (id: string, salary: number, effective_date: string) =>
     post<SalaryChanged>(`/hr/employees/${id}/salaries`, { salary, effective_date }),

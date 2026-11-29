@@ -29,6 +29,7 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 | 15 | No rate limiting on the API | Low | **Open** (matters more now that one endpoint writes) |
 | 16 | New write path: HR admins can create employees | Medium | **Mitigated and tested**, see below |
 | 17 | New write path: HR admins can change salaries (the first UPDATE the app can make) | Medium | **Mitigated and tested**, see below |
+| 18 | HR dashboard aggregates every salary in one response | Low | **Mitigated and tested**, see below |
 
 ## Details
 
@@ -67,6 +68,8 @@ Review date: October 30, 2026 (finding 16 added November 20, 2026, finding 17 No
 - *Pending changes.* At most one future-dated change; enforced by the API and the trigger, with a row lock and a deferred exclusion constraint against two simultaneous requests.
 - *Audit.* One `update` entry per change with the employee and the effective date, no amounts.
 - *Not addressed:* no second-person approval for a change, and a pending change cannot be cancelled through the app (an administrator must do it).
+
+**18. HR dashboard.** The dashboard exposes salary aggregates (medians, quartiles, gender comparisons), never individual salaries. It is HR-only in the API, and its query runs as the caller, so salary row-level security still applies: tested directly in Postgres, a manager would only aggregate their own department and an employee nothing. Every view is audited, including cached ones. Small groups are a residual risk: a department or title with one person shows that person's salary as the median. HR can see every salary anyway, so this is acceptable while the dashboard stays HR-only; it should suppress groups under a minimum size before being shown to any other role.
 
 ### Accepted risks and limitations
 

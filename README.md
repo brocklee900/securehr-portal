@@ -18,7 +18,9 @@ Browser ──TLS──> Nginx ─┬─ portal.localhost  → React (Vite) ─�
 |---|---|---|---|---|
 | `employee` | name, title, department | read | none (API 403, database returns 0 rows) | no |
 | `manager` | + demographics | read | own department's **current** staff only | no |
-| `hr_admin` | everything | everything | everyone, and can **change** salaries | read (append-only for everyone) |
+| `hr_admin` | everything | everything | everyone, and can **change** salaries; the **HR dashboard** | read (append-only for everyone) |
+
+HR admins also get the **Dashboard** page: current headcount, median salaries and pay ranges by department and job title, hires per year, and women's median salary compared with men's by department. Every chart has a table view. Figures count records in effect today (a pending salary change or future hire counts from its start date), are cached for a minute, and refresh at once after a hire or salary change.
 
 Only `hr_admin` can **create employees** (the *New employee* page in the top bar) and **change salaries** (the *Change salary* box under an employee's salary history). Those are the only writes the portal performs on HR data. Hiring is insert-only. A salary change adds the new salary and ends the current one, and that end date is the only value the app can ever update: nobody, including HR admins, can edit or delete employee, department, title or salary rows through the app.
 
@@ -247,13 +249,13 @@ See **[monitoring setup and incident runbook](docs/MONITORING.md)** for starting
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Unit (85) | `cd backend && pytest -q` | Role logic, token claims, denial auditing, new-employee validation rules, salary-change rules and the LDAP lookup (against an in-memory directory). No database needed; integration tests are skipped. |
-| Integration (189) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
+| Unit (102) | `cd backend && pytest -q` | Role logic, token claims, denial auditing, new-employee validation rules, salary-change rules, the LDAP lookup (against an in-memory directory), and the search-count and dashboard caches. No database needed; integration tests are skipped. |
+| Integration (305, including the unit tests) | `bash scripts/run_integration_tests.sh` | Runs in Docker: a throwaway Postgres with a small fixed dataset and your real security rules, real signed tokens through the real validation code. |
 | Monitoring | `python scripts/test_monitoring.py` | SLO rule scenarios, real Nginx log collection and rotation, and Discord payloads sent to a local mock webhook. |
 
 The integration suite checks that: tokens with a wrong audience, wrong issuer, bad signature, `alg: none` or expired are rejected; every data endpoint needs a login; search, paging and department filters return exactly the expected people (including an employee who moved departments); employees never get salaries; managers see only their **current** department (former managers and missing employee numbers see nothing); the audit log is HR-only, append-only, records denied requests, and audits its own reads; and, directly in Postgres without the API, row-level security holds and the app's database user cannot update or delete HR data or bypass the rules. For creating employees it checks that all four tables are filled together or not at all, that only `hr_admin` can do it (API and database each, separately), that clients cannot choose the employee number, and that the audit entry holds no personal data. For salary changes it checks that the old salary is closed and the new one added together, that only `hr_admin` can do it (API and database separately), that own and other HR admins' salaries are refused (and refused if LDAP is down), that past dates, a second pending change, and editing amounts or start dates are refused in the database itself, and that the audit entry holds no amounts. The integration tests replace LDAP with a fake directory (employee 10004 plays an HR admin).
 
-The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 274 tests.
+The same script runs as the **Integration tests** stage in Jenkins (results published as JUnit). Together: 305 tests. The dashboard tests check every figure against values worked out by hand from the fixed dataset, that pending changes and future hires only count once they take effect, that the cache clears after a change, and, directly in Postgres, that row-level security still limits the figures if the HR-only check were bypassed.
 
 ---
 

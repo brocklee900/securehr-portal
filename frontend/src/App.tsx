@@ -1,6 +1,7 @@
 import { Link, Route, Routes } from "react-router-dom";
 import { currentRole, keycloak } from "./auth";
 import Audit from "./pages/Audit";
+import Dashboard from "./pages/Dashboard";
 import Departments from "./pages/Departments";
 import EmployeeDetail from "./pages/EmployeeDetail";
 import EmployeeSearch from "./pages/EmployeeSearch";
@@ -17,12 +18,13 @@ export default function App() {
   const breadItems = [
     { to: "/", label: "Employees" },
     { to: "/departments", label: "Departments" },
-    ...(role === "hr_admin" ? [{ to: "/employees/new", label: "New employee" }, { to: "/audit", label: "Audit log" }] : []),
+    ...(role === "hr_admin" ? [{ to: "/dashboard", label: "Dashboard" }, { to: "/employees/new", label: "New employee" },
+      { to: "/audit", label: "Audit log" }] : []),
   ].map(({ to, label }) => ({ title: <Link to={to}>{label}</Link> }));
 
   return (
     <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 960, margin: "0 auto", padding: 16 }}>
-      <header style={{ display: "flex", gap: 16, alignItems: "center", borderBottom: "1px solid #010101", paddingBottom: 8 }}>
+      <header style={{ display: "flex", flexWrap: "wrap", rowGap: 4, columnGap: 16, alignItems: "center", borderBottom: "1px solid #010101", paddingBottom: 8 }}>
         
         <strong><span style={{fontSize: "36px", color: "#000"}}>SecureHR</span></strong>
           <Breadcrumb 
@@ -40,6 +42,7 @@ export default function App() {
         <Route path="/employees/:id" element={<EmployeeDetail role={role} />} />
         <Route path="/departments" element={<Departments />} />
         <Route path="/audit" element={role === "hr_admin" ? <Audit /> : notAuthorized} />
+        <Route path="/dashboard" element={role === "hr_admin" ? <Dashboard /> : notAuthorized} />
       </Routes>
     </div>
   );

@@ -1,4 +1,4 @@
-"""HR-admin-only operations: hiring and salary changes. Every route here needs the hr_admin role. The router itself
+"""HR-admin-only operations: hiring, salary changes and the HR dashboard. Every route here needs the hr_admin role. The router itself
 carries that requirement, so a route added later is protected by default, and Postgres row-level security
 independently refuses the same writes for any other role (db/post/04_hr_write_access.sql, 05_hr_salary_adjust.sql)."""
 from datetime import date, timedelta
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from ..auth import User, require_role
+from ..dashboard import DASHBOARD_SQL, dashboard_cache
 from ..db import session, write_audit
 from ..employee_counts import employee_count_cache
 from ..hr_lookup import HrLookupUnavailable, is_hr_admin
@@ -115,6 +116,7 @@ def create_employee(body: NewEmployee, user: User = Depends(ONLY_HR)):
         raise HTTPException(409, "Employee number already in use: the numbering sequence is behind the data. "
                                  "Re-run db/post/04_hr_write_access.sql.") from exc
     employee_count_cache.invalidate()
+    dashboard_cache.invalidate()
     return {"emp_no": emp_no, **body.model_dump(), "dept_name": dept["dept_name"]}
 
 
@@ -236,6 +238,24 @@ def change_salary(emp_no: int, body: SalaryChange, user: User = Depends(ONLY_HR)
         raise HTTPException(403, "The database refused this salary change.") from exc
     except psycopg.errors.CheckViolation as exc:
         raise HTTPException(409, exc.diag.message_primary or "The database refused this salary change.") from exc
+    dashboard_cache.invalidate()
     return {"emp_no": emp_no, "salary": body.salary, "from_date": body.effective_date, "to_date": CURRENT,
             "previous": {"salary": current["salary"], "from_date": current["from_date"],
                          "to_date": body.effective_date}}
+
+
+# ---------- Dashboard ----------
+
+@router.get("/dashboard")
+def hr_dashboard(user: User = Depends(ONLY_HR)):
+    """Headcount, salary, hiring and gender-pay figures for the HR dashboard (see app/dashboard.py).
+    Every request is audited, including ones answered from the cache."""
+    cached, generation = dashboard_cache.get()
+    with session(user, "read", "hr/dashboard", {"cached": cached is not None}) as cur:
+        if cached is None:
+            cur.execute(DASHBOARD_SQL)
+            data = cur.fetchone()["data"]
+    if cached is not None:
+        return cached
+    dashboard_cache.put(data, generation)   # only after the read and its audit entry committed
+    return data
