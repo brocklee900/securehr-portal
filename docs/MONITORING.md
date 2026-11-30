@@ -45,6 +45,41 @@ Check [scrape targets](http://localhost:9090/targets) and [alert rules](http://l
 
 Prometheus retains 35 days in its named volume. Short-window rules evaluate every 15 seconds; the 30-day report evaluates every five minutes. No traffic produces missing/NaN data, **not 100% success**. Before 30 days of continuous collection have elapsed, the report covers only the available history. The first hour after startup likewise has a partial burn-rate history.
 
+## Admin search history report
+
+Sign in as an **HR admin** and open **Search SLO** in the portal navigation (`/monitoring`). Choose a 1-hour,
+24-hour, 7-day or 30-day period, optionally ending at a past date/time. The entire interval must fit within the
+35-day retention window. Refresh updates an interval ending now. The chart separates good searches, slow non-5xx
+responses and 5xx responses; **Report** shows the interval values and **Download CSV** exports them with UTC timestamps.
+The summary includes the eligible search count, good percentage, bad count and the selected period's error budget.
+Only a 30-day selection represents the original 30-day objective; shorter periods are diagnostic comparisons.
+
+The report uses the same counters and 500 ms histogram bucket as the alert rules. Prometheus `increase` handles
+counter resets and extrapolates counts, so these are estimates, not an exact per-request ledger. The whole-period
+summary is queried independently instead of adding chart estimates or averaging percentages. Unknown/missing values
+are never converted into success. Collection outages, insufficient scrape history (one scrape of timing tolerance),
+or parsing errors suppress the interval's compliance result. An interval with healthy telemetry and zero observed
+searches is labeled **No traffic**, with no compliance percentage. Retention cannot recover history from before collection began.
+
+The **Send test alert to Discord** button sends a one-minute, clearly labeled test via the existing `discord-oncall`
+receiver. It mentions the configured on-call engineer. Acceptance by Alertmanager is reported separately from delivery;
+check the channel for the actual notification. Each test uses a new alert group to avoid deduplication. A server-side
+60-second cooldown applies across admins within the API process, with a matching button countdown. The default
+single-process backend provides one cooldown; multiple workers/replicas would each have their own cooldown.
+If only the `local-only` receiver is enabled, the button reports that Discord needs configuration instead of claiming delivery.
+
+Both `GET /api/monitoring/search-history` and `POST /api/monitoring/test-alert` require the `hr_admin` role server-side;
+employees, managers and anonymous callers cannot query history or send tests by bypassing the UI. The navigation and
+page route also enforce the role. Prometheus and Alertmanager remain internal/loopback services, and the browser never
+receives the webhook or monitoring configuration. Operators with direct host access can still use the monitoring ports
+and CLI script; the portal role boundary does not restrict host administrators.
+
+The backend uses `PROMETHEUS_URL=http://prometheus:9090` and `ALERTMANAGER_URL=http://alertmanager:9093` in Compose.
+When running it directly on the host, set those variables to the corresponding loopback addresses. Rebuild/restart the
+backend after updating the app code (`docker compose up -d --build --no-deps backend`). The monitoring profile must be
+running for reports; enable the Discord override below for delivery. Development frontend source reloads automatically;
+rebuild the frontend for a production deployment.
+
 ## Enable Discord on-call pages
 
 1. In the destination Discord server/channel, create an incoming webhook and give the on-call engineer access to the channel. Enable channel/mobile notifications. In Discord Developer Mode, right-click the engineer's profile and copy their **user ID**. The receiver uses a direct user mention, which Discord webhook defaults permit; role mentions require an `allowed_mentions` payload that the native Alertmanager integration does not expose.

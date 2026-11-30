@@ -17,6 +17,17 @@ export interface AuditRow {
   id: number; at: string; username: string; role: string;
   action: string; resource: string; detail: Record<string, unknown>;
 }
+export type SearchSloPeriod = "1h" | "24h" | "7d" | "30d";
+export interface SearchSloMeasurements {
+  total: number | null; good: number | null; bad: number | null; server_errors: number | null; slow: number | null;
+  good_ratio: number | null; error_budget_remaining_ratio: number | null;
+  status: "met" | "below_target" | "no_traffic" | "unknown";
+}
+export interface SearchSloPoint extends SearchSloMeasurements { at: string }
+export interface SearchSloHistory {
+  period: SearchSloPeriod; start: string; end: string; step_seconds: number; target: number;
+  summary: SearchSloMeasurements; points: SearchSloPoint[];
+}
 export interface Title { title: string; from_date: string; to_date: string }
 export interface NewEmployee {
   first_name: string; last_name: string; gender: "M" | "F"; birth_date: string; hire_date: string;
@@ -160,6 +171,9 @@ export const api = {
   createEmployee: (employee: NewEmployee, idempotencyKey: string) =>
     post<CreatedEmployee>("/hr/employees", employee, { "Idempotency-Key": idempotencyKey }),
   dashboard: () => get<Dashboard>("/hr/dashboard"),
+  searchSloHistory: (period: SearchSloPeriod, end?: string) =>
+    get<SearchSloHistory>(`/monitoring/search-history?${new URLSearchParams({ period, ...(end ? { end } : {}) })}`),
+  testDiscordAlert: () => post<{ status: string; message: string; cooldown_seconds: number }>("/monitoring/test-alert", {}),
   profile: () => get<Profile>("/me/profile"),
   teamDashboard: (deptNo?: string) => get<TeamDashboard>(`/manager/dashboard${deptNo ? `?dept_no=${encodeURIComponent(deptNo)}` : ""}`),
   salaryChangeStatus: (id: string) => get<SalaryChangeStatus>(`/hr/employees/${id}/salary-change`),

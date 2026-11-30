@@ -97,6 +97,8 @@ services:
       OIDC_JWKS_URL: http://keycloak:8080/realms/securehr/protocol/openid-connect/certs
       OIDC_AUDIENCE: securehr-portal
       CORS_ORIGINS: '["https://portal.${SECUREHR_DOMAIN:-localhost}"]'
+      PROMETHEUS_URL: http://prometheus:9090
+      ALERTMANAGER_URL: http://alertmanager:9093
       LDAP_URL: ldap://ldap:389
       LDAP_BIND_DN: cn=readonly,dc=securehr,dc=local
       LDAP_BIND_PASSWORD: ${LDAP_READONLY_PASSWORD}

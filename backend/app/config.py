@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     oidc_jwks_url: str = "http://keycloak:8080/realms/securehr/protocol/openid-connect/certs"
     oidc_audience: str = "securehr-portal"
     cors_origins: list[str] = ["https://portal.localhost"]
+    prometheus_url: str = "http://prometheus:9090"
+    alertmanager_url: str = "http://alertmanager:9093"
     # Read-only LDAP account used to check whether an employee is an HR admin (app/hr_lookup.py).
     ldap_url: str = "ldap://ldap:389"
     ldap_bind_dn: str = "cn=readonly,dc=securehr,dc=local"

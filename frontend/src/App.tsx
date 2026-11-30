@@ -10,6 +10,7 @@ import Departments from "./pages/Departments";
 import EmployeeDetail from "./pages/EmployeeDetail";
 import EmployeeSearch from "./pages/EmployeeSearch";
 import NewEmployee from "./pages/NewEmployee";
+import SearchSlo from "./pages/SearchSlo";
 import { Breadcrumb, Button, Result } from 'antd';
 
 const notAuthorized = <Result status="403" title="Not authorized" subTitle="Your role does not have access to this page." />;
@@ -35,7 +36,7 @@ export default function App() {
     { to: "/me", label: "My profile" },
     ...(role === "manager" ? [{ to: "/team", label: "My team" }] : []),
     ...(role === "hr_admin" ? [{ to: "/dashboard", label: "Dashboard" }, { to: "/employees/new", label: "New employee" },
-      { to: "/audit", label: "Audit log" }] : []),
+      { to: "/audit", label: "Audit log" }, { to: "/monitoring", label: "Search SLO" }] : []),
   ].map(({ to, label }) => ({ title: <Link to={to}>{label}</Link> }));
 
   return (
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="/me" element={<Profile />} />
         <Route path="/audit" element={role === "hr_admin" ? <Audit /> : notAuthorized} />
         <Route path="/dashboard" element={role === "hr_admin" ? <Dashboard /> : notAuthorized} />
+        <Route path="/monitoring" element={role === "hr_admin" ? <SearchSlo /> : notAuthorized} />
         <Route path="/team" element={role === "manager" ? <Team /> : notAuthorized} />
       </Routes>
     </div>
